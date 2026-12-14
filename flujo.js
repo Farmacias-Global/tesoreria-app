@@ -16,8 +16,9 @@
     M: { n: 'Mercadería presupuestada (informativa)', saldo: false },
   };
   let F = null; // datos cargados
+  const abiertosMn = new Set(); // grupos desplegados (se mantienen al redibujar)
   let sim = {}; // clave -> fecha simulada (sin guardar)
-  let vista = { arranque: 'saldo', fact: false, pres: false, modo: 'semanas', tab: 'flujo', filtro: '', col: '', abiertos: new Set() };
+  let vista = { arranque: 'saldo', fact: false, pres: false, modo: 'semanas', tab: 'res', per: 'semana', ref: null, filtro: '', col: '', abiertos: new Set() };
 
   const hoy = () => isoDia(new Date());
   const sumar = (iso, d) => { const x = new Date(iso + 'T12:00:00'); x.setDate(x.getDate() + d); return isoDia(x); };
@@ -238,7 +239,7 @@
     let html = `<div class="fl-top">
       <div class="fl-meta">Cash <b>${esc(cg.archivo || '')}</b> · subido ${esc(ddy(String(cg.subido_en).slice(0, 10)))} ${esc(String(cg.subido_en).slice(11, 16))} por ${esc((cg.subido_por || '').split('@')[0])}</div>
       <div class="fl-bts"><button class="lnk" data-fl="subir">Subir Cash nuevo</button><button class="lnk" data-fl="venta">Subir Venta de cheques</button><button class="lnk" data-fl="excel">Excel</button></div></div>
-      <div class="fl-tabs" role="tablist"><button data-fl="tab:flujo" aria-pressed="${vista.tab === 'flujo'}">Flujo</button><button data-fl="tab:comp" aria-pressed="${vista.tab === 'comp'}">Compromisos</button><button data-fl="tab:banco" aria-pressed="${vista.tab === 'banco'}">Financiación por banco</button></div>`;
+      <div class="fl-tabs" role="tablist"><button data-fl="tab:res" aria-pressed="${vista.tab === 'res'}">Resumen</button><button data-fl="tab:flujo" aria-pressed="${vista.tab === 'flujo'}">Tabla</button><button data-fl="tab:comp" aria-pressed="${vista.tab === 'comp'}">Compromisos</button><button data-fl="tab:banco" aria-pressed="${vista.tab === 'banco'}">Financiación por banco</button></div>`;
     if (nSim) html += `<div class="fl-sim"><b>${nSim} fecha${nSim > 1 ? 's' : ''} movida${nSim > 1 ? 's' : ''} (simulación).</b> Saldo mínimo: ${millones(base.min.saldo)} el ${dd(base.min.fecha)} → <b class="num ${c.min.saldo < 0 ? 'neg' : ''}">${millones(c.min.saldo)}</b> el ${dd(c.min.fecha)}
       <div class="fl-simb"><button class="btn pri" data-fl="guardar">Guardar para todos</button><button class="btn sec" data-fl="descartar">Descartar</button></div></div>`;
     if (vista.tab === 'flujo') {
@@ -271,7 +272,8 @@
         html += Object.entries(sem).map(([l, rs]) => fila(`sem. ${dd(l)}`, rs, l, true) + (vista.abiertos.has(l) ? `<div class="fl-sub">${rs.map(linDia).join('')}</div>` : '')).join('');
       }
       html += '</div><div class="nota">Igual que el Cash: Facturado y Presupuestado no descuentan salvo que los tildes. Los compromisos vencidos se cuentan hoy. Tocá un día para ver y mover sus pagos.</div>';
-    } else if (vista.tab === 'banco') html += financPorBanco();
+    } else if (vista.tab === 'res') html += resumen(c);
+    else if (vista.tab === 'banco') html += financPorBanco();
     else html += compromisos();
     $('hMovs').innerHTML = html;
   }
@@ -295,6 +297,82 @@
       <input type="date" class="fl-f" data-clave="${esc(it.clave)}" value="${f}" aria-label="Fecha de pago">
       ${movida ? `<button class="lnk" data-fl="orig:${esc(it.clave)}" title="Volver a la fecha del Cash">↺</button>` : ''}</div>`;
   }
+  // ---------- Resumen por período (día / semana / mes), estilo tarjetas (14/12) ----------
+  const EMISOR = { FCIAS: 'Farmacias', FQ: 'Farmaquen' };
+  const titulo = (t) => String(t || '').toLowerCase().replace(/(^|\s)\S/g, (x) => x.toUpperCase());
+  const efectiva = (it) => { const f = fechaDe(it), h = hoy(); return f < h ? h : f; };
+  // barras: [{lab, v, n, items}] → filas con barra proporcional; cada una se abre con sus compromisos
+  function barras(xs, id, M) {
+    const mx = Math.max(...xs.map((x) => Math.abs(x.v)), 1);
+    return xs.map((x) => `<details class="br" data-g="${esc(id + ':' + x.lab)}" ${abiertosMn.has(id + ':' + x.lab) ? 'open' : ''}><summary><span>${esc(x.lab)}${x.n != null ? ` <small>(${x.n})</small>` : ''}</span><b class="num ${x.v < 0 ? 'neg' : 'pos'}">${M(x.v)}</b>
+      <i class="bar ${x.v < 0 ? 'n' : 'p'}" style="width:${(Math.abs(x.v) / mx * 100).toFixed(1)}%"></i></summary>${x.items && x.items.length ? `<div class="mn-its">${x.items.sort((a, b) => a.monto - b.monto).map(item).join('')}</div>` : ''}</details>`).join('');
+  }
+  function agrupar(its, clave) { const g = {}; for (const it of its) { const k = clave(it); (g[k] = g[k] || []).push(it); } return Object.entries(g).map(([lab, xs]) => ({ lab, v: xs.reduce((t, x) => t + x.monto, 0), n: xs.length, items: xs })).sort((a, b) => a.v - b.v); }
+  const bancoLab = (it) => ((bancoDe(it) || {}).banco || 'No figura en venta').toUpperCase();
+  const emisorLab = (it) => EMISOR[String(it.soc || '').toUpperCase()] || (it.soc ? it.soc : 'Sin dato');
+  function seccion(id, lab, v, cuerpo, M, nota = '') {
+    return `<details class="mn-g" data-g="${esc(id)}" ${abiertosMn.has(id) ? 'open' : ''}><summary><span>${lab}</span><b class="num ${v < 0 ? 'neg' : v > 0 ? 'pos' : ''}">${M(v)}</b></summary>${nota ? `<div class="mn-n">${nota}</div>` : ''}${cuerpo}</details>`;
+  }
+  // bloque de financiación: por banco donde se vendió + por quién lo emitió
+  function bloqueFinanc(its, M, id) {
+    const fin = its.filter((it) => it.col === 'F'); if (!fin.length) return '';
+    const tot = fin.reduce((t, x) => t + x.monto, 0);
+    const porB = F.venta ? barras(agrupar(fin, bancoLab), id + 'b', M) : '<div class="mn-n">Subí la planilla Venta de cheques para ver el banco de cada cheque.</div>';
+    return seccion(id + 'fin', 'Cheques de financiación por banco', tot, porB + `<div class="mn-sub">Quién los emitió</div>` + barras(agrupar(fin, emisorLab), id + 'e', M), M, 'Banco donde se vendió cada cheque, según la planilla de venta de cheques.');
+  }
+  function periodo() {
+    const h = hoy(); let d = vista.ref;
+    if (vista.per === 'dia') { if (!d) d = (F.dias.find((x) => x.fecha > h) || {}).fecha || h; return [d, d]; }
+    if (vista.per === 'mes') { if (!d) d = h.slice(0, 8) + '01'; const x = new Date(d + 'T12:00:00'); x.setMonth(x.getMonth() + 1); x.setDate(0); return [d, isoDia(x)]; }
+    if (!d) d = lunes(h); return [d, sumar(d, 6)];
+  }
+  function mover(paso) {
+    const [d] = periodo();
+    if (vista.per === 'dia') { const ds = F.dias.map((x) => x.fecha), i = ds.indexOf(d); vista.ref = ds[Math.max(0, Math.min(ds.length - 1, (i < 0 ? ds.findIndex((x) => x > d) : i) + paso))] || d; }
+    else if (vista.per === 'mes') { const x = new Date(d + 'T12:00:00'); x.setMonth(x.getMonth() + paso); vista.ref = isoDia(x).slice(0, 8) + '01'; }
+    else vista.ref = sumar(d, 7 * paso);
+  }
+  function resumen(c) {
+    const [d1, d2] = periodo(), h = hoy();
+    const M = (v) => $$(v / 1e6, 1);
+    const rs = c.filas.filter((r) => r.fecha >= d1 && r.fecha <= d2);
+    const antes = [...c.filas].reverse().find((r) => r.fecha < d1);
+    const ini = antes ? antes.saldo : c.ini, fin = rs.length ? rs[rs.length - 1].saldo : ini;
+    const its = F.items.filter((it) => { const f = efectiva(it); return f >= d1 && f <= d2; });
+    const usa = (col) => COLS[col].saldo || (col === 'L' && vista.fact) || (col === 'M' && vista.pres);
+    const ing = rs.reduce((t, r) => t + r.ing, 0), fnc = rs.reduce((t, r) => t + r.financ, 0), drg = rs.reduce((t, r) => t + r.drogs, 0), est = rs.reduce((t, r) => t + r.estimados, 0);
+    const obl = its.filter((it) => usa(it.col)); const info = its.filter((it) => !usa(it.col));
+    const entradas = ing + Math.max(fnc, 0), oblig = obl.reduce((t, x) => t + x.monto, 0) + drg + est + Math.min(fnc, 0);
+    const MES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+    const nom = vista.per === 'dia' ? `${['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'][new Date(d1 + 'T12:00:00').getDay()]} ${dd(d1)}`
+      : vista.per === 'mes' ? `${titulo(MES[+d1.slice(5, 7) - 1])} ${d1.slice(0, 4)}` : `Semana del ${dd(d1)} al ${dd(d2)}`;
+    const cierre = vista.per === 'dia' ? 'del día' : vista.per === 'mes' ? 'del mes' : 'de la semana';
+    const tipo = (it) => (it.col === 'E' ? titulo(it.rubro || 'Otros') : it.col === 'G' ? 'Cheques · ' + titulo(it.rubro || 'Otros') : COLS[it.col].n);
+    const grupos = agrupar(obl, tipo);
+    if (drg) grupos.push({ lab: 'Droguerías', v: drg, n: null, items: [] });
+    if (est) grupos.push({ lab: 'Egresos estimados', v: est, n: null, items: [] });
+    grupos.sort((a, b) => a.v - b.v);
+    let html = `<div class="fl-ops"><button class="chip2" data-fl="per:dia" aria-pressed="${vista.per === 'dia'}">Día</button><button class="chip2" data-fl="per:semana" aria-pressed="${vista.per === 'semana'}">Semana</button><button class="chip2" data-fl="per:mes" aria-pressed="${vista.per === 'mes'}">Mes</button>
+      <span class="per-nav"><button class="chip2" data-fl="pmov:-1" aria-label="Anterior">‹</button><b>${nom}</b><button class="chip2" data-fl="pmov:1" aria-label="Siguiente">›</button></span></div>
+      <div class="mn-card">
+        <div class="mn-l">Saldo al cierre ${cierre} · millones $</div>
+        <div class="mn-big num ${fin < 0 ? 'neg' : 'pos'}">${M(fin)}<small>M</small></div>
+        <div class="mn-grid g3">
+          <div><small>Saldo al inicio</small><b class="num ${ini < 0 ? 'neg' : 'pos'}">${M(ini)}</b></div>
+          <div><small>Entradas</small><b class="num pos">${M(entradas)}</b></div>
+          <div><small>Obligaciones</small><b class="num neg">${M(oblig)}</b></div>
+        </div>
+        ${info.length ? `<div class="mn-ap"><span>Facturado + Presupuestado (informativo)</span><span class="num">${M(info.reduce((t, x) => t + x.monto, 0))} M</span></div>` : ''}
+      </div>`;
+    html += seccion('r:ing', 'Ingresos', entradas, barras([{ lab: 'Ingresos estimados', v: ing, n: null }, { lab: 'Financiación (cheques descontados)', v: fnc, n: null }].filter((x) => x.v), 'r:ingb', M), M);
+    html += seccion('r:obl', 'Obligaciones por tipo', oblig, barras(grupos, 'r:oblb', M), M);
+    html += bloqueFinanc(its, M, 'r:');
+    const nt = its.filter((it) => it.col === 'G'); if (nt.length) html += seccion('r:nte', 'Cheques emitidos (resto) por emisor', nt.reduce((t, x) => t + x.monto, 0), barras(agrupar(nt, emisorLab), 'r:nteb', M), M);
+    if (info.length) html += seccion('r:info', 'Facturado y Presupuestado (informativo)', info.reduce((t, x) => t + x.monto, 0), barras(agrupar(info, (it) => COLS[it.col].n), 'r:infob', M), M);
+    if (vista.per !== 'dia') html += seccion('r:dias', 'Día por día', fin - ini, rs.map((r) => `<div class="fl-d dd"><span>${nomDia(r.fecha)} ${dd(r.fecha)}</span><span class="num ${r.neto < 0 ? 'neg' : 'pos'}">${M(r.neto)}</span><span class="num b ${r.saldo < 0 ? 'neg' : 'pos'}">${M(r.saldo)}</span></div>`).join(''), M, 'Resultado del día y saldo al cierre.');
+    return html;
+  }
+
   // cheques de financiación que vencen, por banco donde se vendieron, por día / semana / mes
   function financPorBanco() {
     if (!F.venta) return '<div class="vacio">Subí la planilla "Venta de cheques UNIFICADO" para ver en qué banco se vendió cada cheque.<br><br><button class="btn pri" data-fl="venta">Subir Venta de cheques</button></div>';
@@ -362,7 +440,7 @@
 
   // ---------- "¿Qué tengo para mañana?" (pantalla principal, 14/12) ----------
   const GRUPOS = [['F', 'No tildados · financiero'], ['G', 'No tildados · resto'], ['E', 'Resto de egresos'], ['J', 'Mercadería aprobada']];
-  const abiertosMn = new Set(); let cargando = null;
+  let cargando = null;
   document.addEventListener('toggle', (e) => { const g = e.target.dataset && e.target.dataset.g; if (g) e.target.open ? abiertosMn.add(g) : abiertosMn.delete(g); }, true);
   async function pintarManana() {
     const box = $('manana'); if (!box || box.hidden) return;
@@ -400,7 +478,8 @@
         </div>
         ${compras ? `<div class="mn-ap"><span>Compras a proveedores informadas (aparte)</span><span class="num">${M(compras)} M</span></div>` : ''}
       </div>
-      ${GRUPOS.map(([k, lab]) => grupo(lab, its.filter((it) => it.col === k), k === 'F' ? pb(its.filter((it) => it.col === 'F')) : '')).join('')}
+      ${bloqueFinanc(its, M, 'm:')}
+      ${GRUPOS.filter(([k]) => k !== 'F').map(([k, lab]) => grupo(lab, its.filter((it) => it.col === k), k === 'G' && its.some((it) => it.col === 'G') ? `<small class="mn-pb">${agrupar(its.filter((it) => it.col === 'G'), emisorLab).map((x) => `${esc(x.lab)} ${M(x.v)}`).join(' · ')}</small>` : '')).join('')}
       ${grupo('Compras a proveedores', its.filter((it) => it.col === 'L' || it.col === 'M'), ' <small>· informativas</small>')}
       ${r.drogs ? `<div class="mn-g1"><span>Droguerías</span><b class="num neg">${M(r.drogs)}</b></div>` : ''}${r.estimados ? `<div class="mn-g1"><span>Egresos estimados</span><b class="num neg">${M(r.estimados)}</b></div>` : ''}
       ${(F.pagados || []).length ? `<div class="mn-nota">✓ ${F.pagados.length} cheque${F.pagados.length > 1 ? 's' : ''} del Cash ya ${F.pagados.length > 1 ? 'figuran debitados' : 'figura debitado'} en el banco (${M(F.pagados.reduce((t, x) => t + x.monto, 0))} M): pasan a PAGO solos y no se cuentan. Detalle en Cash → Compromisos.</div>` : ''}
@@ -437,6 +516,8 @@
     else if (k === 'tab') { vista.tab = v; refrescar(); }
     else if (k === 'arr') { vista.arranque = v; refrescar(); }
     else if (k === 'modo') { vista.modo = v; refrescar(); }
+    else if (k === 'per') { vista.per = v; vista.ref = null; refrescar(); }
+    else if (k === 'pmov') { mover(Number(v)); refrescar(); }
     else if (k === 'abrir') { vista.abiertos.has(v) ? vista.abiertos.delete(v) : vista.abiertos.add(v); refrescar(); }
     else if (k === 'dia') { const d = 'd' + v; vista.abiertos.has(d) ? vista.abiertos.delete(d) : vista.abiertos.add(d); refrescar(); }
     else if (k === 'orig') { const it = F.items.find((i) => i.clave === v); if (it) { if (F.fx[v]) sim[v] = it.fecha; else delete sim[v]; refrescar(); } }

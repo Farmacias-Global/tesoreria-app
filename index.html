@@ -183,13 +183,26 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 .pos{color:#4fd08a}
 .mn-ap{display:flex;justify-content:space-between;margin-top:12px;font-size:12px;color:var(--mut)}
 .mn-g,.mn-g1{background:var(--card);border:1px solid var(--line);border-radius:12px;margin-bottom:10px}
-.mn-g summary,.mn-g1{display:flex;justify-content:space-between;align-items:center;padding:14px 16px;cursor:pointer;font-weight:700;list-style:none}
+.mn-g>summary,.mn-g1{display:flex;justify-content:space-between;align-items:center;padding:14px 16px;cursor:pointer;font-weight:700;list-style:none}
 .mn-g summary::-webkit-details-marker{display:none}
-.mn-g summary b::after{content:' ▸';color:var(--mut);font-size:12px}
-.mn-g[open] summary b::after{content:' ▾'}
+.mn-g>summary b::after{content:' ▸';color:var(--mut);font-size:12px}
+.mn-g[open]>summary b::after{content:' ▾'}
 .mn-g small{color:var(--mut);font-weight:500}
 .mn-its{padding:0 14px 8px}
 .mn-nota{background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:12px;color:var(--mut);margin:14px 0}
+.mn-grid.g3{grid-template-columns:1fr 1fr 1fr}
+.per-nav{display:flex;align-items:center;gap:8px;margin-left:auto;color:var(--ink)}
+.mn-n{font-size:12px;color:var(--mut);padding:0 16px 10px}
+.mn-sub{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);padding:12px 16px 4px;border-top:1px solid var(--line)}
+.br{border-top:1px solid var(--line)}
+.br>summary{display:grid;grid-template-columns:1fr auto;gap:4px 10px;align-items:center;padding:10px 16px;cursor:pointer;list-style:none;font-size:14px}
+.br>summary::-webkit-details-marker{display:none}
+.br>summary span::before{content:'▸ ';color:var(--mut);font-size:11px}.br[open]>summary span::before{content:'▾ '}
+.br small{color:var(--mut)}
+.br .bar{grid-column:1/-1;height:4px;border-radius:4px;display:block}
+.br .bar.n{background:#ef6b6b}.br .bar.p{background:#4fd08a}
+.fl-d.dd{grid-template-columns:1fr auto auto;gap:16px;padding:7px 16px;border-top:1px solid var(--line);font-size:13px;color:var(--ink)}
+@media(max-width:600px){.mn-grid.g3{grid-template-columns:1fr 1fr}.per-nav{margin-left:0;width:100%;justify-content:space-between}}
 .mn-src{font-size:11px;color:var(--mut);text-align:center}
 .mn-src .lnk{display:block;margin:8px auto 0}
 /* 14/12 Flujo de fondos */
@@ -253,7 +266,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 <script>
 {
 // versión: si en el servidor hay una más nueva, la app se recarga sola (el celu a veces guarda la vieja)
-const VERSION = '2026-12-14-1610';
+const VERSION = '2026-12-14-1700';
 const revisarVersion = () => fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.ok ? r.text() : '').then((v) => { v = v.trim();
   if (/access_token|error_description/.test(location.hash)) return; // volviendo del mail de confirmación: no recargar (se perdería el ingreso)
   if (v && v !== VERSION && sessionStorage.getItem('recargado') !== v) { sessionStorage.setItem('recargado', v); location.replace(location.pathname + '?v=' + v + location.hash); } }).catch(() => {});
