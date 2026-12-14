@@ -70,8 +70,8 @@ header{background:var(--head);border-bottom:2px solid var(--azul);color:#fff;pad
   <div class="cab2"><div>
   <div class="modo" role="group" aria-label="Ver"><button id="mSaldo" aria-pressed="true">Saldo</button><button id="mDisp" aria-pressed="false">Disponible</button></div>
   </div><div class="tot"><div class="lbl" id="totLbl">Saldo total en pesos</div><div class="big num" id="total">—</div><div class="sub" id="subtot"></div></div>
-  <div class="acts"><button class="btn pri" id="actTodo">Actualizar</button><button class="btn sec" id="verHoy">Informe</button><button class="btn sec" id="recargar">Refrescar</button><button class="btn sec" id="xlsSaldos">Excel</button></div></div>
-  <input type="file" id="fNT" accept=".xlsx,.xls" hidden>
+  <div class="acts"><button class="btn pri" id="actTodo">Actualizar</button><button class="btn sec" id="verHoy">Informe</button><button class="btn sec" data-fl="abrirFlujo">Flujo</button><button class="btn sec" id="recargar">Refrescar</button><button class="btn sec" id="xlsSaldos">Excel</button></div></div>
+  <input type="file" id="fNT" accept=".xlsx,.xls" hidden><input type="file" id="fCash" accept=".xlsx,.xlsm,.xls" hidden>
   <div class="estado" id="estado"><span class="dot"></span><span id="estadoTxt"></span><span class="reloj" id="reloj"></span><button class="cerrar" id="estCerrar" aria-label="Cerrar">✕</button><div class="jobs" id="jobs"></div></div>
 </header>
 
@@ -163,7 +163,50 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 .cat.fuera{margin-top:14px;opacity:.85}
 .f0{color:var(--mut);font-size:13px;padding:8px 0}
 .mas{margin:14px auto 0;display:block}
-@media(min-width:720px){.hoja{align-items:center;justify-content:center}.panel{max-width:620px;border-radius:20px}}
+@media(min-width:720px){.hoja{align-items:center;justify-content:center}.panel{max-width:620px;border-radius:20px}.panel.ancho{max-width:1000px;max-height:92vh}}
+/* 14/12 Flujo de fondos */
+.fl-top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:4px 0 8px}
+.fl-meta{font-size:12px;color:var(--mut);padding:4px 0}
+.fl-bts{display:flex;gap:14px}
+.fl-tabs{display:flex;gap:6px;margin:4px 0 10px}
+.fl-tabs button,.chip2{border:1px solid var(--line);background:none;color:var(--ink);border-radius:999px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer;min-height:auto}
+.fl-tabs button[aria-pressed=true],.chip2[aria-pressed=true]{background:var(--azul);border-color:var(--azul);color:#fff}
+.fl-ops{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0;font-size:13px;color:var(--mut)}
+.fl-ops label{display:flex;gap:4px;align-items:center}
+.fl-kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin:10px 0}
+.fl-kpis div{background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:12px;padding:8px 10px}
+.fl-kpis small{display:block;color:var(--mut);font-size:11px}
+.fl-kpis b{font-size:16px}
+@media(max-width:600px){.fl-kpis{grid-template-columns:repeat(2,1fr)}}
+.graf{width:100%;height:150px;margin:4px 0 8px}
+.graf .gl{fill:none;stroke:var(--celeste);stroke-width:2;vector-effect:non-scaling-stroke}
+.graf .g0{stroke:var(--magenta);stroke-dasharray:4 4;vector-effect:non-scaling-stroke}
+.graf .gm{fill:var(--mut);font-size:10px}
+.fl-t{font-size:13px}
+.fl-h,.fl-r,.fl-d{display:grid;grid-template-columns:1.2fr 1fr 1fr 1fr 1.1fr;gap:6px;align-items:center;text-align:right}
+.fl-h{color:var(--mut);font-size:11px;padding:4px 8px;border-bottom:1px solid var(--line)}
+.fl-h span:first-child,.fl-r span:first-child,.fl-d span:first-child{text-align:left}
+.fl-r{width:100%;border:0;border-bottom:1px solid var(--line);background:none;color:var(--ink);font:inherit;padding:8px;cursor:pointer;min-height:auto}
+.fl-r.ab span:first-child::before{content:'›';display:inline-block;margin-right:6px;transition:transform .15s}
+.fl-r.ab.on span:first-child::before{transform:rotate(90deg)}
+.fl-r .b{font-weight:700}
+.fl-sub{background:rgba(255,255,255,.03);padding-left:10px}
+.fl-det{padding:6px 8px 12px 14px;border-left:2px solid var(--celeste);margin:0 0 6px 8px}
+.fl-d{grid-template-columns:1fr auto;padding:3px 0;font-size:12px;color:var(--mut)}
+.fl-g summary{display:grid;grid-template-columns:1fr auto;padding:6px 0;cursor:pointer;font-size:13px}
+.fl-it{display:grid;grid-template-columns:1fr auto auto auto;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line);font-size:12px}
+.fl-it.mov{background:rgba(242,178,51,.08)}
+.fl-itx{min-width:0}.fl-itx b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fl-itx small{display:block;color:var(--mut)}
+.fl-mv{color:var(--amb)!important}
+.fl-f{font:inherit;font-size:12px;background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:3px 4px}
+.fl-sim{position:sticky;top:0;z-index:2;background:#3a2f12;border:1px solid var(--amb);border-radius:12px;padding:10px 12px;margin:6px 0 10px;font-size:13px}
+.fl-simb{display:flex;gap:8px;margin-top:8px}
+.fl-q{flex:1;min-width:180px;font:inherit;font-size:14px;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+.fl-ops select{font:inherit;font-size:13px;padding:7px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+.fl-gh{font-size:12px;font-weight:700;color:var(--celeste);padding:12px 0 2px}
+@media(max-width:600px){.fl-h,.fl-r{grid-template-columns:1fr 1fr 1.1fr}.fl-h span:nth-child(2),.fl-h span:nth-child(3),.fl-r>span:nth-child(2),.fl-r>span:nth-child(3){display:none}
+ .fl-it{grid-template-columns:1fr auto;}.fl-it .fl-f{grid-column:1}}
 </style>
 <div class="hoja" id="hoja"><div class="panel">
   <div class="phead"><h2 id="hTit"></h2><button class="cerrar" id="hCerrar" aria-label="Cerrar">×</button></div>
@@ -175,7 +218,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 <script>
 {
 // versión: si en el servidor hay una más nueva, la app se recarga sola (el celu a veces guarda la vieja)
-const VERSION = '2026-12-10-1600';
+const VERSION = '2026-12-14-1500';
 const revisarVersion = () => fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.ok ? r.text() : '').then((v) => { v = v.trim();
   if (/access_token|error_description/.test(location.hash)) return; // volviendo del mail de confirmación: no recargar (se perdería el ingreso)
   if (v && v !== VERSION && sessionStorage.getItem('recargado') !== v) { sessionStorage.setItem('recargado', v); location.replace(location.pathname + '?v=' + v + location.hash); } }).catch(() => {});
@@ -598,7 +641,7 @@ async function informe(clave, desde, hasta, cuenta) {
   $('hTit').innerHTML = cc ? `${esc(NOMBRE[cc.banco] || cc.banco)} · ${esc(cc.sociedad)}<small>${esc(cc.nro_cuenta)} · ${rgo}</small>`
     : `Informe diario<small>${rgo} · todos los bancos</small>`;
   const fechas = clave === 'elegir' ? `<div class="fechas"><label>Desde<input type="date" id="fDesde" value="${desde}"></label><label>Hasta<input type="date" id="fHasta" value="${hasta}"></label><button class="lnk" data-per="ver">Ver</button></div>` : '';
-  $('hMovs').innerHTML = `<div class="picker">${chips}</div>${fechas}<div class="vacio">Cargando…</div>`; $('hoja').classList.add('on');
+  $('hMovs').innerHTML = `<div class="picker">${chips}</div>${fechas}<div class="vacio">Cargando…</div>`; $('hoja').querySelector('.panel').classList.remove('ancho'); $('hoja').classList.add('on');
   let data; try { data = await traerMovs(desde, hasta, cuenta); } catch (e) { $('hMovs').lastElementChild.textContent = e.message; return; }
   const cta = { ...ctaTodas, ...Object.fromEntries(datos.map((c) => [c.cuenta_id, c])) };
   ultimoInforme = { data, cta, desde, hasta };
@@ -629,7 +672,7 @@ async function verMovs(id, off = 0) {
   const c = datos.find((x) => String(x.cuenta_id) === String(id));
   $('hTit').innerHTML = `${esc(NOMBRE[c.banco] || c.banco)} · ${esc(c.sociedad)}<small>${esc(c.nro_cuenta)} · lista por fecha</small>`;
   if (!off) { periodo = { lista: true }; $('hMovs').innerHTML = '<div class="vacio">Cargando…</div>'; }
-  $('hoja').classList.add('on');
+  $('hoja').querySelector('.panel').classList.remove('ancho'); $('hoja').classList.add('on');
   const { data, error } = await sb.from('v_movimientos').select('id,fecha,hora,concepto,contraparte,importe,tipo,revisar,comprobante').eq('cuenta_id', id)
     .order('fecha', { ascending: false }).order('hora', { ascending: false, nullsFirst: false }).order('id', { ascending: false }).range(off, off + 149);
   if (error) { $('hMovs').innerHTML = `<div class="vacio">${esc(error.message)}</div>`; return; }
@@ -671,6 +714,7 @@ $('estCerrar').onclick = () => { $('estado').classList.remove('on', 'mal', 'bien
 $('recargar').onclick = () => cargar();
 $('fNT').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) subirNT(f); };
 $('hCerrar').onclick = () => { $('hoja').classList.remove('on'); periodo = null; };
+$('salir').addEventListener('click', () => { yo = ''; });
 $('hoja').onclick = (e) => { if (e.target.id === 'hoja') $('hoja').classList.remove('on'); };
 $('salir').onclick = async () => { await sb.auth.signOut(); mostrar(false); };
 
@@ -687,6 +731,14 @@ $('bCrear').onclick = async () => {
   $('msg').textContent = error ? 'No se pudo crear: ' + error.message : 'Listo. Te llegó un mail: abrí el link para confirmar y después ingresá.';
 };
 
+// 14/12: Flujo de fondos (archivo aparte, flujo.js). Se le pasan las herramientas de esta pantalla.
+let yo = '';
+sb.auth.getSession().then((r) => { yo = (r.data.session && r.data.session.user.email) || ''; }).catch(() => {});
+sb.auth.onAuthStateChange((ev, ses) => { yo = (ses && ses.user && ses.user.email) || ''; });
+window.TES = { sb, $, esc, $$, millones, isoDia, aviso, comoFecha, bajarExcel, usuario: () => yo,
+  totales: () => { const pesos = datos.filter((c) => !usd(c)); const bs = [...new Set(datos.map((c) => c.banco))];
+    return { saldo: pesos.reduce((a, c) => a + Number(c.saldo), 0) + mpSaldo(), disp: bs.reduce((a, b) => a + dispBanco(b).total, 0) + Math.max(mpSaldo(), 0) }; } };
+{ const s = document.createElement('script'); s.src = 'flujo.js?v=' + VERSION; document.body.appendChild(s); }
 sesionValida().then((ses) => { const ok = !!ses; mostrar(ok); if (ok) { cargar(); vigilar(); } }).catch(() => mostrar(false));
 sb.auth.onAuthStateChange((ev, ses) => { if (ev === 'SIGNED_IN' && ses && !datos.length) { mostrar(true); cargar(); } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('cab').hidden) cargar(); });
