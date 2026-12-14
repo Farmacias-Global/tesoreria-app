@@ -190,7 +190,11 @@
     const f = (yy, mm, dd) => { const x = new Date(yy, mm - 1, dd, 12); return isoDia(x); };
     const sig = (dd) => (m ? f(m === 12 ? y + 1 : y, m === 12 ? 1 : m + 1, dd) : null);
     if (/inter[eé]s|multa/i.test(r.concepto)) return null; // accesorios: ya vencidos
-    if (cod === 30) return sig([18, 18, 19, 19, 20, 20, 21, 21, 22, 22][d]);
+    if (cod === 30) { // IVA: todas las sociedades tienen pago diferido (vence 2 meses después del vencimiento original), salvo Global Business y Tecfield (Carla, 14/12)
+      const dia = [18, 18, 19, 19, 20, 20, 21, 21, 22, 22][d];
+      if (['GB', 'TF'].includes(r.soc)) return sig(dia);
+      const mm = m + 3; return f(y + Math.floor((mm - 1) / 12), ((mm - 1) % 12) + 1, dia);
+    }
     if ([301, 302, 312, 351, 352, 28, 270, 360, 935].includes(cod)) return sig([9, 9, 9, 9, 10, 10, 10, 11, 11, 11][d]);
     if ([217, 787].includes(cod)) return sig(20);
     if (cod === 10 && /anticipo/i.test(r.concepto)) { const k = parseInt(r.cuota, 10) || 1, mm = k + 3; return f(y + (mm > 12 ? 1 : 0), ((mm - 1) % 12) + 1, [13, 13, 13, 14, 14, 14, 15, 15, 15, 15][d]); }
