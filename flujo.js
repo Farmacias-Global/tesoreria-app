@@ -207,9 +207,11 @@
       todo('arca_deuda', (q) => q.select('*').order('id')).catch(() => []),
       sb.from('arca_flujo').select('*').then((r) => r.data || []),
     ]);
-    const rows = deuda.map((r) => ({ ...r, deuda: Number(r.deuda), clave: [r.cuit, r.impuesto, r.periodo, r.concepto, r.cuota].join('|') }))
+    // Tecfield: Tesorería solo paga SICORE; el resto de sus impuestos va por otro circuito de la empresa (Carla, 14/12)
+    const otro = (r) => r.soc === 'TF' && parseInt(r.impuesto, 10) !== 217;
+    const todas = deuda.map((r) => ({ ...r, deuda: Number(r.deuda), clave: [r.cuit, r.impuesto, r.periodo, r.concepto, r.cuota].join('|') }))
       .map((r) => ({ ...r, vto: r.vence || venceARCA(r), estimado: !r.vence }));
-    return { res, rows, elec: Object.fromEntries(elec.map((e) => [e.clave, e])) };
+    return { res, rows: todas.filter((r) => !otro(r)), otros: todas.filter(otro), elec: Object.fromEntries(elec.map((e) => [e.clave, e])) };
   }
   // renglones de ARCA elegidos para el flujo, con su fecha
   function arcaEnFlujo() {
@@ -542,7 +544,7 @@
     const tot = (xs) => xs.reduce((t, x) => t + x.deuda, 0);
     const vencidos = A.rows.filter(venc), porv = A.rows.filter((r) => !venc(r));
     const enFlujo = arcaEnFlujo();
-    const fav = A.res.reduce((t, r) => t + Number(r.saldo_tecnico || 0) + Number(r.sld || 0) + Number(r.otros_creditos || 0), 0);
+    const fav = A.res.filter((r) => r.soc !== 'TF').reduce((t, r) => t + Number(r.saldo_tecnico || 0) + Number(r.sld || 0) + Number(r.otros_creditos || 0), 0);
     const xs = filtroImp === 'venc' ? vencidos : filtroImp === 'porv' ? porv : A.rows;
     const SOC_ORDEN = Object.keys(Object.fromEntries(A.res.map((r) => [r.soc, 1]))).sort();
     const fila = (r) => { const e = A.elec[r.clave], inc = !!(e && e.incluir);
@@ -564,7 +566,8 @@
         <div class="mn-its">${rr.map(fila).join('') || '<div class="mn-n">Sin deuda en este filtro.</div>'}</div></details>`;
     }
     html += `<details class="mn-g" data-g="imp:fav" ${abiertosMn.has('imp:fav') ? 'open' : ''}><summary><span>Saldos a favor <small>(informativo)</small></span><b class="num pos">${M(fav)}</b></summary>
-      <div class="mn-its">${A.res.map((r) => `<div class="fl-d dd"><span>${esc(r.soc)}</span><span class="num">téc. ${M(Number(r.saldo_tecnico || 0))} · SLD ${M(Number(r.sld || 0))}</span><span class="num pos">otros ${M(Number(r.otros_creditos || 0))}</span></div>`).join('')}</div></details>
+      <div class="mn-its">${A.res.filter((r) => r.soc !== 'TF').map((r) => `<div class="fl-d dd"><span>${esc(r.soc)}</span><span class="num">téc. ${M(Number(r.saldo_tecnico || 0))} · SLD ${M(Number(r.sld || 0))}</span><span class="num pos">otros ${M(Number(r.otros_creditos || 0))}</span></div>`).join('')}</div></details>
+      ${A.otros && A.otros.length ? `<div class="mn-nota">Tecfield: solo se muestra SICORE. Sus otros impuestos (${A.otros.length}, ${M(-tot(A.otros))} M) y sus saldos a favor van por otro circuito y no se cuentan acá.</div>` : ''}
       <div class="mn-nota">Tildá "flujo" en cada impuesto que quieras restar en el flujo de fondos, con la fecha que elijas (queda guardado para todos). No se suman solos porque el Cash ya trae impuestos estimados y se contarían dos veces. Las fechas de vencimiento son estimadas por impuesto y terminación de CUIT hasta que el robot lea la agenda de ARCA.</div>
       <div class="mn-src">Faltan leer: ${esc(['MT', 'RT', 'GB', 'AP', 'FQ', 'CR', 'TF', 'DB', 'RH', 'BP', 'OS', 'HS', 'TR', 'PB', 'LJ', 'PS', 'HB', 'SE'].filter((x) => !A.res.some((r) => r.soc === x)).join(', ') || 'ninguna')}</div></div>`;
     box.innerHTML = html;
