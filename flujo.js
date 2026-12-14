@@ -167,13 +167,17 @@
       todo('cash_fecha', (q) => q.select('*')),
       todo('cheques_vendidos', (q) => q.select('cheque,banco,importe,fecha').order('id')).catch(() => []),
     ]);
+    // cheques del Cash que ya se debitaron en el banco (los trae el robot): se dan por pagados
+    const pg = await sb.rpc('cash_pagados'); const pag = {};
+    for (const x of (pg.data || [])) pag[x.clave] = x;
     const fx = Object.fromEntries(fechas.map((f) => [f.clave, f]));
     const v = { porCheque: {}, porImporte: {}, filas: venta.length };
     for (const r of venta) {
       if (r.cheque) v.porCheque[r.cheque] = r.banco;
       else if (r.importe != null && r.fecha) (v.porImporte[Number(r.importe).toFixed(2)] = v.porImporte[Number(r.importe).toFixed(2)] || []).push(r);
     }
-    return { carga, dias, items: items.map((i) => ({ ...i, monto: Number(i.monto) })), fx, venta: venta.length ? v : null };
+    const todos = items.map((i) => ({ ...i, monto: Number(i.monto) }));
+    return { carga, dias, items: todos.filter((i) => !pag[i.clave]), pagados: todos.filter((i) => pag[i.clave]).map((i) => ({ ...i, pago: pag[i.clave] })), fx, venta: venta.length ? v : null };
   }
 
   // ---------- cálculo ----------
@@ -318,7 +322,10 @@
       .sort((a, b) => fechaDe(a).localeCompare(fechaDe(b)) || a.monto - b.monto);
     const tot = xs.reduce((t, x) => t + x.monto, 0), h = hoy();
     const venc = xs.filter((x) => fechaDe(x) < h);
-    let html = `<div class="fl-ops"><input class="fl-q" data-flq="1" placeholder="Buscar proveedor, rubro, número…" value="${esc(vista.filtro)}">
+      const pg = F.pagados || [];
+    let html = (pg.length ? `<details class="fl-pg"><summary><b>${pg.length} cheque${pg.length > 1 ? 's' : ''} del Cash ya debitado${pg.length > 1 ? 's' : ''} en el banco (${millones(pg.reduce((t, x) => t + x.monto, 0))}).</b> Pasan a PAGO solos y no se cuentan en el flujo.</summary>
+      ${pg.map((it) => `<div class="fl-it"><div class="fl-itx"><b>${esc(it.proveedor)}</b><small>${esc(it.rubro)} · ${esc(it.nro)} · Cash ${dd(it.fecha)} → <span class="fl-bco">debitado ${dd(it.pago.fecha)} en ${esc(it.pago.banco)} ${esc(it.pago.sociedad || '')}</span></small></div><span class="num neg">${$$(it.monto, 0)}</span></div>`).join('')}</details>` : '')
+      + `<div class="fl-ops"><input class="fl-q" data-flq="1" placeholder="Buscar proveedor, rubro, número…" value="${esc(vista.filtro)}">
       <select data-fls="1"><option value="">Todos</option>${Object.entries(COLS).map(([k, v]) => `<option value="${k}" ${vista.col === k ? 'selected' : ''}>${v.n}</option>`).join('')}</select></div>
       <div class="fl-meta">${xs.length} compromisos · total <b class="num">${millones(tot)}</b>${venc.length ? ` · <b class="neg">${venc.length} vencidos (${millones(venc.reduce((t, x) => t + x.monto, 0))})</b>` : ''}</div>`;
     let ant = '';
@@ -349,7 +356,8 @@
       'Mercadería aprobada': r.J, 'Cheques emitidos': r.G, 'Cheques financiación': r.F, 'Impuestos, sueldos y otros': r.E, 'Facturado (info)': r.L, 'Presupuestado (info)': r.M, Neto: r.neto, Saldo: r.saldo }));
     const comp = F.items.map((it) => ({ 'Fecha Cash': T.comoFecha(it.fecha), 'Fecha app': T.comoFecha(fechaDe(it)), Movida: fechaDe(it) !== it.fecha ? (sim[it.clave] ? 'simulada' : 'guardada') : '',
       Columna: COLS[it.col].n, Rubro: it.rubro, Proveedor: it.proveedor, 'N°': it.nro, Sociedad: it.soc, Monto: it.monto, Vence: it.vence ? T.comoFecha(it.vence) : '', Rigidez: it.rigidez, Tope: it.tope ? T.comoFecha(it.tope) : '', Situación: it.situacion }));
-    T.bajarExcel(`Flujo_${hoy().split('-').reverse().join('')}.xlsx`, [['Flujo', flujo, [11, 6, 16, 16, 14, 16, 18, 16, 18, 20, 16, 18, 16, 18]], ['Compromisos', comp, [11, 11, 9, 30, 22, 36, 16, 9, 16, 11, 14, 11, 16]]]);
+    const pag = (F.pagados || []).map((it) => ({ 'Fecha Cash': T.comoFecha(it.fecha), Debitado: T.comoFecha(it.pago.fecha), Banco: it.pago.banco, Sociedad: it.pago.sociedad, Proveedor: it.proveedor, 'N° cheque': it.nro, Monto: it.monto }));
+    T.bajarExcel(`Flujo_${hoy().split('-').reverse().join('')}.xlsx`, [['Ya debitados', pag, [11, 11, 12, 9, 36, 14, 16]], ['Flujo', flujo, [11, 6, 16, 16, 14, 16, 18, 16, 18, 20, 16, 18, 16, 18]], ['Compromisos', comp, [11, 11, 9, 30, 22, 36, 16, 9, 16, 11, 14, 11, 16]]]);
   }
 
   // ---------- "¿Qué tengo para mañana?" (pantalla principal, 14/12) ----------
@@ -395,6 +403,7 @@
       ${GRUPOS.map(([k, lab]) => grupo(lab, its.filter((it) => it.col === k), k === 'F' ? pb(its.filter((it) => it.col === 'F')) : '')).join('')}
       ${grupo('Compras a proveedores', its.filter((it) => it.col === 'L' || it.col === 'M'), ' <small>· informativas</small>')}
       ${r.drogs ? `<div class="mn-g1"><span>Droguerías</span><b class="num neg">${M(r.drogs)}</b></div>` : ''}${r.estimados ? `<div class="mn-g1"><span>Egresos estimados</span><b class="num neg">${M(r.estimados)}</b></div>` : ''}
+      ${(F.pagados || []).length ? `<div class="mn-nota">✓ ${F.pagados.length} cheque${F.pagados.length > 1 ? 's' : ''} del Cash ya ${F.pagados.length > 1 ? 'figuran debitados' : 'figura debitado'} en el banco (${M(F.pagados.reduce((t, x) => t + x.monto, 0))} M): pasan a PAGO solos y no se cuentan. Detalle en Cash → Compromisos.</div>` : ''}
       <div class="mn-nota">Compromisos del próximo día hábil según el Cash. Montos en millones de $. Tocá un grupo para ver los pagos y cambiarles la fecha.</div>
       <div class="mn-src">Fuente: Cash ${esc(cg.archivo || '')} (subido ${esc(ddy(String(cg.subido_en).slice(0, 10)))} ${esc(String(cg.subido_en).slice(11, 16))}) · saldo proyectado desde ${vista.arranque === 'disp' ? 'el disponible' : 'el saldo'} de los bancos${sb0 ? ' actualizado ' + esc(sb0) : ''}.
         <button class="lnk" data-fl="subir">Subir Cash nuevo</button><button class="lnk" data-fl="venta">Subir Venta de cheques${F.venta ? '' : ' (para ver el banco de cada cheque)'}</button></div>
