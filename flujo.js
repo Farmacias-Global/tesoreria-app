@@ -14,6 +14,7 @@
     E: { n: 'Impuestos, sueldos, préstamos y otros', saldo: true },
     L: { n: 'Mercadería facturada (informativa)', saldo: false },
     M: { n: 'Mercadería presupuestada (informativa)', saldo: false },
+    T: { n: 'Impuestos ARCA (elegidos)', saldo: true },
   };
   let F = null; // datos cargados
   const abiertosMn = new Set(); // grupos desplegados (se mantienen al redibujar)
@@ -160,7 +161,7 @@
   async function cargarDatos() {
     const { data: cg, error } = await sb.from('cash_carga').select('*').order('id', { ascending: false }).limit(1);
     if (error) throw error;
-    if (!cg.length) return { carga: null };
+    if (!cg.length) return { carga: null, arca: await cargarArca().catch(() => null) };
     const carga = cg[0];
     const [dias, items, fechas, venta] = await Promise.all([
       todo('cash_dia', (q) => q.select('*').eq('carga_id', carga.id).order('fecha')),
@@ -168,6 +169,7 @@
       todo('cash_fecha', (q) => q.select('*')),
       todo('cheques_vendidos', (q) => q.select('cheque,banco,importe,fecha').order('id')).catch(() => []),
     ]);
+    const arca = await cargarArca().catch(() => null);
     // cheques del Cash que ya se debitaron en el banco (los trae el robot): se dan por pagados
     const pg = await sb.rpc('cash_pagados'); const pag = {};
     for (const x of (pg.data || [])) pag[x.clave] = x;
@@ -178,7 +180,41 @@
       else if (r.importe != null && r.fecha) (v.porImporte[Number(r.importe).toFixed(2)] = v.porImporte[Number(r.importe).toFixed(2)] || []).push(r);
     }
     const todos = items.map((i) => ({ ...i, monto: Number(i.monto) }));
-    return { carga, dias, items: todos.filter((i) => !pag[i.clave]), pagados: todos.filter((i) => pag[i.clave]).map((i) => ({ ...i, pago: pag[i.clave] })), fx, venta: venta.length ? v : null };
+    return { carga, dias, items: todos.filter((i) => !pag[i.clave]), pagados: todos.filter((i) => pag[i.clave]).map((i) => ({ ...i, pago: pag[i.clave] })), fx, venta: venta.length ? v : null, arca };
+  }
+
+  // ---------- Impuestos ARCA (14/12) ----------
+  // Vencimiento estimado según el impuesto y la terminación del CUIT (hasta que el robot traiga la Agenda de Vencimientos de ARCA)
+  function venceARCA(r) {
+    const cod = parseInt(r.impuesto, 10), y = +String(r.periodo).slice(0, 4), m = +String(r.periodo).slice(4, 6), d = +String(r.cuit).slice(-1);
+    const f = (yy, mm, dd) => { const x = new Date(yy, mm - 1, dd, 12); return isoDia(x); };
+    const sig = (dd) => (m ? f(m === 12 ? y + 1 : y, m === 12 ? 1 : m + 1, dd) : null);
+    if (/inter[eé]s|multa/i.test(r.concepto)) return null; // accesorios: ya vencidos
+    if (cod === 30) return sig([18, 18, 19, 19, 20, 20, 21, 21, 22, 22][d]);
+    if ([301, 302, 312, 351, 352, 28, 270, 360, 935].includes(cod)) return sig([9, 9, 9, 9, 10, 10, 10, 11, 11, 11][d]);
+    if ([217, 787].includes(cod)) return sig(20);
+    if (cod === 10 && /anticipo/i.test(r.concepto)) { const k = parseInt(r.cuota, 10) || 1, mm = k + 3; return f(y + (mm > 12 ? 1 : 0), ((mm - 1) % 12) + 1, [13, 13, 13, 14, 14, 14, 15, 15, 15, 15][d]); }
+    if (cod === 10) return f(y + 1, 5, 13);
+    return sig(20);
+  }
+  async function cargarArca() {
+    const [res, deuda, elec] = await Promise.all([
+      sb.from('arca_resumen').select('*').then((r) => r.data || []),
+      todo('arca_deuda', (q) => q.select('*').order('id')).catch(() => []),
+      sb.from('arca_flujo').select('*').then((r) => r.data || []),
+    ]);
+    const rows = deuda.map((r) => ({ ...r, deuda: Number(r.deuda), clave: [r.cuit, r.impuesto, r.periodo, r.concepto, r.cuota].join('|') }))
+      .map((r) => ({ ...r, vto: r.vence || venceARCA(r), estimado: !r.vence }));
+    return { res, rows, elec: Object.fromEntries(elec.map((e) => [e.clave, e])) };
+  }
+  // renglones de ARCA elegidos para el flujo, con su fecha
+  function arcaEnFlujo() {
+    if (!F || !F.arca) return [];
+    const h = hoy();
+    return F.arca.rows.filter((r) => F.arca.elec[r.clave] && F.arca.elec[r.clave].incluir).map((r) => {
+      const e = F.arca.elec[r.clave]; let f = e.fecha || (r.vto && r.vto >= h ? r.vto : h); if (f < h) f = h;
+      return { ...r, fecha: f };
+    });
   }
 
   // ---------- cálculo ----------
@@ -189,7 +225,7 @@
     const mas2 = (f) => { // 2 días hábiles después (la financiación de un cheque entra 2 hábiles después de su fecha)
       let i = pos[f]; if (i == null) { i = habiles.findIndex((x) => x > f); if (i < 0) return null; i -= 1; }
       return habiles[i + 2] || null; };
-    const dia = {}; const D = (f) => (dia[f] = dia[f] || { fecha: f, ingresos: 0, financ: 0, drogs: 0, estimados: 0, J: 0, G: 0, F: 0, E: 0, L: 0, M: 0 });
+    const dia = {}; const D = (f) => (dia[f] = dia[f] || { fecha: f, ingresos: 0, financ: 0, drogs: 0, estimados: 0, J: 0, G: 0, F: 0, E: 0, L: 0, M: 0, T: 0 });
     // financiación: la del Cash + lo que cambia si se mueve un cheque de financiación (factor × monto, 2 hábiles después)
     const fac = Number(F.carga.factor || 0.88);
     for (const d of F.dias) { const x = D(d.fecha); x.ingresos = Number(d.ingresos); x.financ = Number(d.financ); x.drogs = Number(d.drogs); x.estimados = Number(d.estimados); }
@@ -198,6 +234,7 @@
       D(nueva)[it.col] += it.monto;
       if (it.col === 'F' && nueva !== orig) { const a = mas2(orig), b = mas2(nueva); if (a) D(a).financ += fac * it.monto; if (b) D(b).financ -= fac * it.monto; }
     }
+    for (const r of arcaEnFlujo()) D(r.fecha).T -= r.deuda;
     const usa = (c) => COLS[c].saldo || (c === 'L' && vista.fact) || (c === 'M' && vista.pres);
     const ini = vista.arranque === 'disp' ? T.totales().disp : T.totales().saldo;
     let s = ini; const filas = [];
@@ -206,7 +243,7 @@
       const x = dia[f];
       // hoy: los ingresos de hoy ya están en el saldo de los bancos (igual que en el Cash, que los pone en 0)
       const ing = f === h ? 0 : x.ingresos;
-      const comp = ['J', 'G', 'F', 'E', 'L', 'M'].filter(usa).reduce((a, c) => a + x[c], 0);
+      const comp = ['J', 'G', 'F', 'E', 'L', 'M', 'T'].filter(usa).reduce((a, c) => a + x[c], 0);
       const neto = ing + x.financ + x.drogs + x.estimados + comp;
       s += neto;
       filas.push({ ...x, ing, comp, neto, saldo: s });
@@ -342,13 +379,15 @@
     const usa = (col) => COLS[col].saldo || (col === 'L' && vista.fact) || (col === 'M' && vista.pres);
     const ing = rs.reduce((t, r) => t + r.ing, 0), fnc = rs.reduce((t, r) => t + r.financ, 0), drg = rs.reduce((t, r) => t + r.drogs, 0), est = rs.reduce((t, r) => t + r.estimados, 0);
     const obl = its.filter((it) => usa(it.col)); const info = its.filter((it) => !usa(it.col));
-    const entradas = ing + Math.max(fnc, 0), oblig = obl.reduce((t, x) => t + x.monto, 0) + drg + est + Math.min(fnc, 0);
+    const entradas = ing + Math.max(fnc, 0), oblig = obl.reduce((t, x) => t + x.monto, 0) + rs.reduce((t, r) => t + (r.T || 0), 0) + drg + est + Math.min(fnc, 0);
     const MES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
     const nom = vista.per === 'dia' ? `${['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'][new Date(d1 + 'T12:00:00').getDay()]} ${dd(d1)}`
       : vista.per === 'mes' ? `${titulo(MES[+d1.slice(5, 7) - 1])} ${d1.slice(0, 4)}` : `Semana del ${dd(d1)} al ${dd(d2)}`;
     const cierre = vista.per === 'dia' ? 'del día' : vista.per === 'mes' ? 'del mes' : 'de la semana';
     const tipo = (it) => (it.col === 'E' ? titulo(it.rubro || 'Otros') : it.col === 'G' ? 'Cheques · ' + titulo(it.rubro || 'Otros') : COLS[it.col].n);
     const grupos = agrupar(obl, tipo);
+    const tA = rs.reduce((t, r) => t + (r.T || 0), 0);
+    if (tA) grupos.push({ lab: 'Impuestos ARCA (elegidos)', v: tA, n: null, items: [] });
     if (drg) grupos.push({ lab: 'Droguerías', v: drg, n: null, items: [] });
     if (est) grupos.push({ lab: 'Egresos estimados', v: est, n: null, items: [] });
     grupos.sort((a, b) => a.v - b.v);
@@ -456,7 +495,7 @@
     const its = F.items.filter((it) => fechaDe(it) === dia);
     const suma = (cols) => its.filter((it) => cols.includes(it.col)).reduce((t, x) => t + x.monto, 0);
     const compras = suma(['L', 'M']);
-    const comp = suma(['F', 'G', 'E', 'J']) + r.drogs + r.estimados + (vista.fact ? suma(['L']) : 0) + (vista.pres ? suma(['M']) : 0);
+    const comp = suma(['F', 'G', 'E', 'J']) + (r.T || 0) + r.drogs + r.estimados + (vista.fact ? suma(['L']) : 0) + (vista.pres ? suma(['M']) : 0);
     const M = (v) => $$(v / 1e6, 1), cls = (v) => (v < 0 ? 'neg' : v > 0 ? 'pos' : '');
     const nSim = Object.keys(sim).length;
     const pb = (xs) => (F.venta && xs.length ? `<small class="mn-pb">${porBanco(xs).map(([b, v]) => `${esc(b)} ${M(v)}`).join(' · ')}</small>` : '');
@@ -481,14 +520,61 @@
       ${bloqueFinanc(its, M, 'm:')}
       ${GRUPOS.filter(([k]) => k !== 'F').map(([k, lab]) => grupo(lab, its.filter((it) => it.col === k), k === 'G' && its.some((it) => it.col === 'G') ? `<small class="mn-pb">${agrupar(its.filter((it) => it.col === 'G'), emisorLab).map((x) => `${esc(x.lab)} ${M(x.v)}`).join(' · ')}</small>` : '')).join('')}
       ${grupo('Compras a proveedores', its.filter((it) => it.col === 'L' || it.col === 'M'), ' <small>· informativas</small>')}
-      ${r.drogs ? `<div class="mn-g1"><span>Droguerías</span><b class="num neg">${M(r.drogs)}</b></div>` : ''}${r.estimados ? `<div class="mn-g1"><span>Egresos estimados</span><b class="num neg">${M(r.estimados)}</b></div>` : ''}
+      ${r.T ? `<div class="mn-g1"><span>Impuestos ARCA (elegidos)</span><b class="num neg">${M(r.T)}</b></div>` : ''}${r.drogs ? `<div class="mn-g1"><span>Droguerías</span><b class="num neg">${M(r.drogs)}</b></div>` : ''}${r.estimados ? `<div class="mn-g1"><span>Egresos estimados</span><b class="num neg">${M(r.estimados)}</b></div>` : ''}
       ${(F.pagados || []).length ? `<div class="mn-nota">✓ ${F.pagados.length} cheque${F.pagados.length > 1 ? 's' : ''} del Cash ya ${F.pagados.length > 1 ? 'figuran debitados' : 'figura debitado'} en el banco (${M(F.pagados.reduce((t, x) => t + x.monto, 0))} M): pasan a PAGO solos y no se cuentan. Detalle en Cash → Compromisos.</div>` : ''}
       <div class="mn-nota">Compromisos del próximo día hábil según el Cash. Montos en millones de $. Tocá un grupo para ver los pagos y cambiarles la fecha.</div>
       <div class="mn-src">Fuente: Cash ${esc(cg.archivo || '')} (subido ${esc(ddy(String(cg.subido_en).slice(0, 10)))} ${esc(String(cg.subido_en).slice(11, 16))}) · saldo proyectado desde ${vista.arranque === 'disp' ? 'el disponible' : 'el saldo'} de los bancos${sb0 ? ' actualizado ' + esc(sb0) : ''}.
         <button class="lnk" data-fl="subir">Subir Cash nuevo</button><button class="lnk" data-fl="venta">Subir Venta de cheques${F.venta ? '' : ' (para ver el banco de cada cheque)'}</button></div>
     </div>`;
   }
+  let filtroImp = 'venc';
+  async function pintarImpuestos() {
+    const box = $('impuestos'); if (!box || box.hidden) return;
+    if (!F) { box.innerHTML = '<div class="vacio">Cargando…</div>'; try { cargando = cargando || cargarDatos(); const x = await cargando; F = F || x; } catch (e) { box.innerHTML = `<div class="vacio">No se pudo leer (${esc(e.message || e)}).</div>`; return; } finally { cargando = null; } }
+    const A = F && F.arca;
+    if (!A || !A.res.length) { box.innerHTML = '<div class="vacio">Todavía no hay datos de ARCA. Corré el robot "ARCA" en GitHub.</div>'; return; }
+    const h = hoy(), M = (v) => $$(v / 1e6, 1);
+    const venc = (r) => !r.vto || r.vto < h;
+    const tot = (xs) => xs.reduce((t, x) => t + x.deuda, 0);
+    const vencidos = A.rows.filter(venc), porv = A.rows.filter((r) => !venc(r));
+    const enFlujo = arcaEnFlujo();
+    const fav = A.res.reduce((t, r) => t + Number(r.saldo_tecnico || 0) + Number(r.sld || 0) + Number(r.otros_creditos || 0), 0);
+    const xs = filtroImp === 'venc' ? vencidos : filtroImp === 'porv' ? porv : A.rows;
+    const SOC_ORDEN = Object.keys(Object.fromEntries(A.res.map((r) => [r.soc, 1]))).sort();
+    const fila = (r) => { const e = A.elec[r.clave], inc = !!(e && e.incluir);
+      return `<div class="ar-r ${inc ? 'inc' : ''}"><div class="fl-itx"><b>${esc(r.impuesto.replace(/^\d+ - /, ''))}</b><small>${esc(r.periodo.slice(4, 6) !== '00' ? r.periodo.slice(4, 6) + '/' + r.periodo.slice(0, 4) : r.periodo.slice(0, 4))} · ${esc(r.concepto)}${r.cuota && r.cuota !== '0' ? ' ' + esc(r.cuota) : ''}${r.estado_pago ? ' · ' + esc(r.estado_pago) : ''} · ${r.vto ? (venc(r) ? 'venció' : 'vence') + ' ' + dd(r.vto) + (r.estimado ? ' (estimado)' : '') : 'vencido'}</small></div>
+        <span class="num neg">${$$(-r.deuda, 0)}</span>
+        <label class="ar-inc"><input type="checkbox" data-arca-inc="${esc(r.clave)}" ${inc ? 'checked' : ''}> flujo</label>
+        <input type="date" class="fl-f" data-arca-f="${esc(r.clave)}" value="${(e && e.fecha) || (r.vto && r.vto >= h ? r.vto : h)}" ${inc ? '' : 'disabled'} aria-label="Fecha en el flujo"></div>`; };
+    let html = `<div class="mn"><div class="mn-q">Impuestos · ARCA</div><h2 class="mn-dia">Deuda por sociedad</h2>
+      <div class="mn-card"><div class="mn-l">Deuda total en ARCA · millones $</div><div class="mn-big num neg">${M(-tot(A.rows))}<small>M</small></div>
+        <div class="mn-grid g3"><div><small>Vencido</small><b class="num neg">${M(-tot(vencidos))}</b></div><div><small>Por vencer</small><b class="num neg">${M(-tot(porv))}</b></div><div><small>Saldos a favor</small><b class="num pos">${M(fav)}</b></div></div>
+        <div class="mn-ap"><span>Incluido en el flujo (${enFlujo.length})</span><span class="num">${M(-tot(enFlujo))} M</span></div></div>
+      <div class="fl-ops"><button class="chip2" data-imp="venc" aria-pressed="${filtroImp === 'venc'}">Vencidos (${vencidos.length})</button><button class="chip2" data-imp="porv" aria-pressed="${filtroImp === 'porv'}">Por vencer (${porv.length})</button><button class="chip2" data-imp="todos" aria-pressed="${filtroImp === 'todos'}">Todos</button></div>`;
+    for (const soc of SOC_ORDEN) {
+      const rr = xs.filter((r) => r.soc === soc).sort((a, b) => (a.vto || '').localeCompare(b.vto || '') || b.deuda - a.deuda);
+      const rs = A.res.find((r) => r.soc === soc) || {};
+      if (!rr.length && filtroImp !== 'todos') continue;
+      const id = 'imp:' + soc;
+      html += `<details class="mn-g" data-g="${id}" ${abiertosMn.has(id) ? 'open' : ''}><summary><span>${esc(soc)} <small>(${rr.length}) · leído ${esc(String(rs.leido || '').slice(8, 10) + '/' + String(rs.leido || '').slice(5, 7))}</small></span><b class="num neg">${M(-tot(rr))}</b></summary>
+        <div class="mn-its">${rr.map(fila).join('') || '<div class="mn-n">Sin deuda en este filtro.</div>'}</div></details>`;
+    }
+    html += `<details class="mn-g" data-g="imp:fav" ${abiertosMn.has('imp:fav') ? 'open' : ''}><summary><span>Saldos a favor <small>(informativo)</small></span><b class="num pos">${M(fav)}</b></summary>
+      <div class="mn-its">${A.res.map((r) => `<div class="fl-d dd"><span>${esc(r.soc)}</span><span class="num">téc. ${M(Number(r.saldo_tecnico || 0))} · SLD ${M(Number(r.sld || 0))}</span><span class="num pos">otros ${M(Number(r.otros_creditos || 0))}</span></div>`).join('')}</div></details>
+      <div class="mn-nota">Tildá "flujo" en cada impuesto que quieras restar en el flujo de fondos, con la fecha que elijas (queda guardado para todos). No se suman solos porque el Cash ya trae impuestos estimados y se contarían dos veces. Las fechas de vencimiento son estimadas por impuesto y terminación de CUIT hasta que el robot lea la agenda de ARCA.</div>
+      <div class="mn-src">Faltan leer: ${esc(['MT', 'RT', 'GB', 'AP', 'FQ', 'CR', 'TF', 'DB', 'RH', 'BP', 'OS', 'HS', 'TR', 'PB', 'LJ', 'PS', 'HB', 'SE'].filter((x) => !A.res.some((r) => r.soc === x)).join(', ') || 'ninguna')}</div></div>`;
+    box.innerHTML = html;
+  }
+  async function guardarArca(clave, cambios) {
+    const prev = F.arca.elec[clave] || { clave, incluir: false, fecha: null };
+    const nuevo = { ...prev, ...cambios, clave, usuario: T.usuario(), actualizado: new Date().toISOString() };
+    const { error } = await sb.from('arca_flujo').upsert(nuevo);
+    if (error) { aviso('No se pudo guardar: ' + error.message, true); return; }
+    F.arca.elec[clave] = nuevo; refrescar();
+  }
+
   function refrescar() {
+    pintarImpuestos();
     if ($('hoja').classList.contains('on') && $('hoja').querySelector('.panel').classList.contains('ancho')) pintar();
     pintarManana();
   }
@@ -507,6 +593,7 @@
 
   // ---------- eventos ----------
   document.addEventListener('click', (e) => {
+    const ti = e.target.closest('[data-imp]'); if (ti) { filtroImp = ti.dataset.imp; pintarImpuestos(); return; }
     const t = e.target.closest('[data-fl]'); if (!t) return;
     const [k, v] = t.dataset.fl.split(/:(.*)/s);
     if (k === 'subir') $('fCash').click();
@@ -529,6 +616,8 @@
     const t = e.target;
     if (t.id === 'fCash') { const f = t.files[0]; t.value = ''; if (f) subirCash(f); return; }
     if (t.id === 'fVenta') { const f = t.files[0]; t.value = ''; if (f) subirVenta(f); return; }
+    if (t.dataset.arcaInc) { guardarArca(t.dataset.arcaInc, { incluir: t.checked }); return; }
+    if (t.dataset.arcaF && t.value) { guardarArca(t.dataset.arcaF, { fecha: t.value, incluir: true }); return; }
     if (!F || !F.carga) return;
     if (t.classList.contains('fl-f') && t.value) {
       const it = F.items.find((i) => i.clave === t.dataset.clave); if (!it) return;
@@ -545,5 +634,5 @@
     tq = setTimeout(() => { vista.filtro = v; pintar(); const q = document.querySelector('.fl-q'); if (q) { q.focus(); q.setSelectionRange(v.length, v.length); } }, 300);
   });
   T.flujoCerrado = () => { $('hoja').querySelector('.panel').classList.remove('ancho'); };
-  T.abrirFlujo = abrir; T.pintarManana = pintarManana;
+  T.abrirFlujo = abrir; T.pintarManana = pintarManana; T.pintarImpuestos = pintarImpuestos;
 })();

@@ -72,7 +72,7 @@ header{background:var(--head);border-bottom:2px solid var(--azul);color:#fff;pad
   </div><div class="tot"><div class="lbl" id="totLbl">Saldo total en pesos</div><div class="big num" id="total">—</div><div class="sub" id="subtot"></div></div>
   <div class="acts"><button class="btn pri" id="actTodo">Actualizar</button><button class="btn sec" id="verHoy">Informe</button><button class="btn sec" data-fl="abrirFlujo">Flujo</button><button class="btn sec" id="recargar">Refrescar</button><button class="btn sec" id="xlsSaldos">Excel</button></div></div>
   <input type="file" id="fNT" accept=".xlsx,.xls" hidden><input type="file" id="fCash" accept=".xlsx,.xlsm,.xls" hidden>
-  <nav class="vistas" role="tablist"><button data-vista="manana">Mañana</button><button data-vista="bancos">Bancos</button><button data-fl="abrirFlujo">Cash</button></nav>
+  <nav class="vistas" role="tablist"><button data-vista="manana">Mañana</button><button data-vista="bancos">Bancos</button><button data-fl="abrirFlujo">Cash</button><button data-vista="impuestos">Impuestos</button></nav>
   <div class="estado" id="estado"><span class="dot"></span><span id="estadoTxt"></span><span class="reloj" id="reloj"></span><button class="cerrar" id="estCerrar" aria-label="Cerrar">✕</button><div class="jobs" id="jobs"></div></div>
 </header>
 
@@ -104,6 +104,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 .vacio{padding:30px 16px;text-align:center;color:var(--mut)}
 </style>
 <section id="manana" hidden></section>
+<section id="impuestos" hidden></section>
 <main id="lista" hidden></main>
 
 <style>
@@ -170,7 +171,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 .vistas{display:flex;gap:4px;background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:14px;padding:4px;margin-top:12px}
 .vistas button{flex:1;border:0;background:none;color:var(--mut);font:inherit;font-weight:700;padding:9px;border-radius:10px;cursor:pointer;min-height:auto}
 .vistas button[aria-pressed=true]{background:#0d1b2a;color:var(--ink);box-shadow:0 1px 0 rgba(255,255,255,.06) inset}
-#manana{max-width:760px;margin:0 auto;padding:18px 16px 40px}
+#manana,#impuestos{max-width:760px;margin:0 auto;padding:18px 16px 40px}
 .mn-q{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
 .mn-dia{font-size:30px;margin:4px 0 16px;color:var(--ink)}
 .mn-card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 16px 12px;margin-bottom:14px}
@@ -203,6 +204,10 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 .br .bar.n{background:#ef6b6b}.br .bar.p{background:#4fd08a}
 .fl-d.dd{grid-template-columns:1fr auto auto;gap:16px;padding:7px 16px;border-top:1px solid var(--line);font-size:13px;color:var(--ink)}
 @media(max-width:600px){.mn-grid.g3{grid-template-columns:1fr 1fr}.per-nav{margin-left:0;width:100%;justify-content:space-between}}
+.ar-r{display:grid;grid-template-columns:1fr auto auto auto;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line);font-size:12px}
+.ar-r.inc{background:rgba(242,178,51,.08)}
+.ar-inc{display:flex;gap:4px;align-items:center;color:var(--mut);font-size:12px}
+@media(max-width:600px){.ar-r{grid-template-columns:1fr auto}}
 .mn-src{font-size:11px;color:var(--mut);text-align:center}
 .mn-src .lnk{display:block;margin:8px auto 0}
 /* 14/12 Flujo de fondos */
@@ -266,7 +271,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 <script>
 {
 // versión: si en el servidor hay una más nueva, la app se recarga sola (el celu a veces guarda la vieja)
-const VERSION = '2026-12-14-1700';
+const VERSION = '2026-12-14-1650';
 const revisarVersion = () => fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.ok ? r.text() : '').then((v) => { v = v.trim();
   if (/access_token|error_description/.test(location.hash)) return; // volviendo del mail de confirmación: no recargar (se perdería el ingreso)
   if (v && v !== VERSION && sessionStorage.getItem('recargado') !== v) { sessionStorage.setItem('recargado', v); location.replace(location.pathname + '?v=' + v + location.hash); } }).catch(() => {});
@@ -306,10 +311,11 @@ function mostrar(logueado) { $('login').hidden = logueado; $('cab').hidden = !lo
 // 14/12: pantallas "Mañana" (qué hay que pagar el próximo día hábil, del Cash) y "Bancos"
 let vistaAct = 'manana'; try { vistaAct = localStorage.getItem('vista') || 'manana'; } catch (e) {}
 function verVista(v) {
-  $('lista').hidden = v !== 'bancos'; $('manana').hidden = v !== 'manana';
+  $('lista').hidden = v !== 'bancos'; $('manana').hidden = v !== 'manana'; $('impuestos').hidden = v !== 'impuestos';
   document.querySelectorAll('[data-vista]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.vista === v));
   if (!v) return; vistaAct = v; try { localStorage.setItem('vista', v); } catch (e) {}
   if (v === 'manana' && window.TES && TES.pintarManana) TES.pintarManana();
+  if (v === 'impuestos' && window.TES && TES.pintarImpuestos) TES.pintarImpuestos();
 }
 
 // La sesión dura 1 hora: al abrir la app hay que renovarla ANTES de leer, si no la base devuelve error o vacío
@@ -797,7 +803,7 @@ window.TES = { sb, $, esc, $$, millones, isoDia, aviso, comoFecha, bajarExcel, u
   ultimaAct: () => hora(datos.map((c) => c.actualizado).filter(Boolean).sort().pop()),
   totales: () => { const pesos = datos.filter((c) => !usd(c)); const bs = [...new Set(datos.map((c) => c.banco))];
     return { saldo: pesos.reduce((a, c) => a + Number(c.saldo), 0) + mpSaldo(), disp: bs.reduce((a, b) => a + dispBanco(b).total, 0) + Math.max(mpSaldo(), 0) }; } };
-{ const s = document.createElement('script'); s.src = 'flujo.js?v=' + VERSION; s.onload = () => { if (vistaAct === 'manana' && !$('cab').hidden) TES.pintarManana(); }; document.body.appendChild(s); }
+{ const s = document.createElement('script'); s.src = 'flujo.js?v=' + VERSION; s.onload = () => { if (!$('cab').hidden) { if (vistaAct === 'manana') TES.pintarManana(); if (vistaAct === 'impuestos') TES.pintarImpuestos(); } }; document.body.appendChild(s); }
 sesionValida().then((ses) => { const ok = !!ses; mostrar(ok); if (ok) { cargar(); vigilar(); } }).catch(() => mostrar(false));
 sb.auth.onAuthStateChange((ev, ses) => { if (ev === 'SIGNED_IN' && ses && !datos.length) { mostrar(true); cargar(); } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('cab').hidden) cargar(); });
