@@ -178,8 +178,7 @@
           <div><small>a 30 días</small><b class="num ${a(30) < 0 ? 'neg' : ''}">${millones(a(30))}</b></div>
           <div><small>a 90 días</small><b class="num ${a(90) < 0 ? 'neg' : ''}">${millones(a(90))}</b></div>
           <div><small>a 180 días</small><b class="num ${a(180) < 0 ? 'neg' : ''}">${millones(a(180))}</b></div></div>
-        ${grafico(c.filas, c.ini)}
-        <div class="fl-ops"><button class="chip2" data-fl="modo:semanas" aria-pressed="${vista.modo === 'semanas'}">Por semana</button><button class="chip2" data-fl="modo:dias" aria-pressed="${vista.modo === 'dias'}">Por día</button></div>
+        <div class="fl-ops"><button class="chip2" data-fl="modo:semanas" aria-pressed="${vista.modo === 'semanas'}">Por semana</button><button class="chip2" data-fl="modo:dias" aria-pressed="${vista.modo === 'dias'}">Por día</button><button class="chip2" data-fl="modo:meses" aria-pressed="${vista.modo === 'meses'}">Por mes</button></div>
         <div class="fl-t"><div class="fl-h"><span>Fecha</span><span>Ingresos</span><span>Egresos</span><span>Neto</span><span>Saldo</span></div>`;
       const fila = (lab, rs, clave, abrible) => {
         const ing = rs.reduce((t, r) => t + r.ing + Math.max(r.financ, 0), 0), neto = rs.reduce((t, r) => t + r.neto, 0), eg = neto - ing, sal = rs[rs.length - 1].saldo;
@@ -187,8 +186,14 @@
           <span>${lab}</span>${cel(ing)}${cel(eg)}${cel(neto)}<span class="num b ${sal < 0 ? 'neg' : ''}">${millones(sal)}</span></button>`;
       };
       const linDia = (r) => fila(`${nomDia(r.fecha)} ${dd(r.fecha)}`, [r], r.fecha, false) + (vista.abiertos.has('d' + r.fecha) ? detalleDia(r) : '');
+      const MES = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
       if (vista.modo === 'dias') html += c.filas.map(linDia).join('');
-      else {
+      else if (vista.modo === 'meses') {
+        const ms = {}; for (const r of c.filas) (ms[r.fecha.slice(0, 7)] = ms[r.fecha.slice(0, 7)] || []).push(r);
+        html += Object.entries(ms).map(([m, rs]) => { const k = 'm' + m;
+          const sem = {}; for (const r of rs) (sem[lunes(r.fecha)] = sem[lunes(r.fecha)] || []).push(r);
+          return fila(`${MES[+m.slice(5) - 1]} ${m.slice(2, 4)}`, rs, k, true) + (vista.abiertos.has(k) ? `<div class="fl-sub">${Object.entries(sem).map(([l, xs]) => fila(`sem. ${dd(l)}`, xs, l, true) + (vista.abiertos.has(l) ? `<div class="fl-sub">${xs.map(linDia).join('')}</div>` : '')).join('')}</div>` : ''); }).join('');
+      } else {
         const sem = {}; for (const r of c.filas) (sem[lunes(r.fecha)] = sem[lunes(r.fecha)] || []).push(r);
         html += Object.entries(sem).map(([l, rs]) => fila(`sem. ${dd(l)}`, rs, l, true) + (vista.abiertos.has(l) ? `<div class="fl-sub">${rs.map(linDia).join('')}</div>` : '')).join('');
       }
