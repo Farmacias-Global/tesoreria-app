@@ -72,6 +72,7 @@ header{background:var(--head);border-bottom:2px solid var(--azul);color:#fff;pad
   </div><div class="tot"><div class="lbl" id="totLbl">Saldo total en pesos</div><div class="big num" id="total">—</div><div class="sub" id="subtot"></div></div>
   <div class="acts"><button class="btn pri" id="actTodo">Actualizar</button><button class="btn sec" id="verHoy">Informe</button><button class="btn sec" data-fl="abrirFlujo">Flujo</button><button class="btn sec" id="recargar">Refrescar</button><button class="btn sec" id="xlsSaldos">Excel</button></div></div>
   <input type="file" id="fNT" accept=".xlsx,.xls" hidden><input type="file" id="fCash" accept=".xlsx,.xlsm,.xls" hidden>
+  <nav class="vistas" role="tablist"><button data-vista="manana">Mañana</button><button data-vista="bancos">Bancos</button><button data-fl="abrirFlujo">Cash</button></nav>
   <div class="estado" id="estado"><span class="dot"></span><span id="estadoTxt"></span><span class="reloj" id="reloj"></span><button class="cerrar" id="estCerrar" aria-label="Cerrar">✕</button><div class="jobs" id="jobs"></div></div>
 </header>
 
@@ -102,6 +103,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 .nota{font-size:12px;color:var(--mut);padding:10px 16px 14px}
 .vacio{padding:30px 16px;text-align:center;color:var(--mut)}
 </style>
+<section id="manana" hidden></section>
 <main id="lista" hidden></main>
 
 <style>
@@ -164,6 +166,32 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 .f0{color:var(--mut);font-size:13px;padding:8px 0}
 .mas{margin:14px auto 0;display:block}
 @media(min-width:720px){.hoja{align-items:center;justify-content:center}.panel{max-width:620px;border-radius:20px}.panel.ancho{max-width:1000px;max-height:92vh}}
+/* 14/12 pantalla Mañana */
+.vistas{display:flex;gap:4px;background:rgba(255,255,255,.05);border:1px solid var(--line);border-radius:14px;padding:4px;margin-top:12px}
+.vistas button{flex:1;border:0;background:none;color:var(--mut);font:inherit;font-weight:700;padding:9px;border-radius:10px;cursor:pointer;min-height:auto}
+.vistas button[aria-pressed=true]{background:#0d1b2a;color:var(--ink);box-shadow:0 1px 0 rgba(255,255,255,.06) inset}
+#manana{max-width:760px;margin:0 auto;padding:18px 16px 40px}
+.mn-q{font-size:12px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:var(--mut)}
+.mn-dia{font-size:30px;margin:4px 0 16px;color:var(--ink)}
+.mn-card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px 16px 12px;margin-bottom:14px}
+.mn-l{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mut)}
+.mn-big{font-size:42px;font-weight:800;margin:6px 0 10px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.mn-big small{font-size:15px;margin-left:6px;color:var(--mut);font-weight:600}
+.mn-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px 16px}
+.mn-grid small{display:block;color:var(--mut);font-size:12px}
+.mn-grid b{font-size:20px}
+.pos{color:#4fd08a}
+.mn-ap{display:flex;justify-content:space-between;margin-top:12px;font-size:12px;color:var(--mut)}
+.mn-g,.mn-g1{background:var(--card);border:1px solid var(--line);border-radius:12px;margin-bottom:10px}
+.mn-g summary,.mn-g1{display:flex;justify-content:space-between;align-items:center;padding:14px 16px;cursor:pointer;font-weight:700;list-style:none}
+.mn-g summary::-webkit-details-marker{display:none}
+.mn-g summary b::after{content:' ▸';color:var(--mut);font-size:12px}
+.mn-g[open] summary b::after{content:' ▾'}
+.mn-g small{color:var(--mut);font-weight:500}
+.mn-its{padding:0 14px 8px}
+.mn-nota{background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:12px;color:var(--mut);margin:14px 0}
+.mn-src{font-size:11px;color:var(--mut);text-align:center}
+.mn-src .lnk{display:block;margin:8px auto 0}
 /* 14/12 Flujo de fondos */
 .fl-top{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding:4px 0 8px}
 .fl-meta{font-size:12px;color:var(--mut);padding:4px 0}
@@ -218,7 +246,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 <script>
 {
 // versión: si en el servidor hay una más nueva, la app se recarga sola (el celu a veces guarda la vieja)
-const VERSION = '2026-12-14-1500';
+const VERSION = '2026-12-14-1600';
 const revisarVersion = () => fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.ok ? r.text() : '').then((v) => { v = v.trim();
   if (/access_token|error_description/.test(location.hash)) return; // volviendo del mail de confirmación: no recargar (se perdería el ingreso)
   if (v && v !== VERSION && sessionStorage.getItem('recargado') !== v) { sessionStorage.setItem('recargado', v); location.replace(location.pathname + '?v=' + v + location.hash); } }).catch(() => {});
@@ -254,7 +282,15 @@ const RESTA_NEG = new Set(['BPN', 'Credicoop']);
 const TODAS = new Set(['BPN', 'Credicoop']);
 try { abiertos = new Set(JSON.parse(localStorage.getItem('abiertos') || '[]')); } catch (e) {}
 
-function mostrar(logueado) { $('login').hidden = logueado; $('cab').hidden = !logueado; $('lista').hidden = !logueado; }
+function mostrar(logueado) { $('login').hidden = logueado; $('cab').hidden = !logueado; verVista(logueado ? vistaAct : null); }
+// 14/12: pantallas "Mañana" (qué hay que pagar el próximo día hábil, del Cash) y "Bancos"
+let vistaAct = 'manana'; try { vistaAct = localStorage.getItem('vista') || 'manana'; } catch (e) {}
+function verVista(v) {
+  $('lista').hidden = v !== 'bancos'; $('manana').hidden = v !== 'manana';
+  document.querySelectorAll('[data-vista]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.vista === v));
+  if (!v) return; vistaAct = v; try { localStorage.setItem('vista', v); } catch (e) {}
+  if (v === 'manana' && window.TES && TES.pintarManana) TES.pintarManana();
+}
 
 // La sesión dura 1 hora: al abrir la app hay que renovarla ANTES de leer, si no la base devuelve error o vacío
 async function sesionValida() {
@@ -401,6 +437,7 @@ async function autorizarMP(soc) {
 }
 
 function pintar() {
+  if (window.TES && TES.pintarManana) setTimeout(TES.pintarManana); // el saldo proyectado de Mañana arranca del saldo de los bancos
   $('mSaldo').setAttribute('aria-pressed', modo === 'saldo'); $('mDisp').setAttribute('aria-pressed', modo === 'disp');
   if (modo === 'disp') { const bs = [...new Set(datos.map((c) => c.banco))].sort((a, b) => (ORDEN.indexOf(a) + 99) % 99 - (ORDEN.indexOf(b) + 99) % 99); return pintarDisp(bs); }
   $('totLbl').textContent = 'Saldo total en pesos';
@@ -706,6 +743,7 @@ document.addEventListener('click', (e) => {
   else if (t.dataset.xls === 'informe') excelInforme();
   else if (t.dataset.xlscta) excelCuenta(t.dataset.xlscta);
   else if (t.id === 'xlsSaldos') excelSaldos();
+  else if (t.dataset.vista) verVista(t.dataset.vista);
 });
 $('mSaldo').onclick = () => { modo = 'saldo'; try { localStorage.setItem('modo', modo); } catch (e) {} pintar(); };
 $('mDisp').onclick = () => { modo = 'disp'; try { localStorage.setItem('modo', modo); } catch (e) {} pintar(); };
@@ -735,10 +773,11 @@ $('bCrear').onclick = async () => {
 let yo = '';
 sb.auth.getSession().then((r) => { yo = (r.data.session && r.data.session.user.email) || ''; }).catch(() => {});
 sb.auth.onAuthStateChange((ev, ses) => { yo = (ses && ses.user && ses.user.email) || ''; });
-window.TES = { sb, $, esc, $$, millones, isoDia, aviso, comoFecha, bajarExcel, usuario: () => yo,
+window.TES = { sb, $, esc, $$, millones, isoDia, aviso, comoFecha, bajarExcel, usuario: () => yo, modo: () => modo,
+  ultimaAct: () => hora(datos.map((c) => c.actualizado).filter(Boolean).sort().pop()),
   totales: () => { const pesos = datos.filter((c) => !usd(c)); const bs = [...new Set(datos.map((c) => c.banco))];
     return { saldo: pesos.reduce((a, c) => a + Number(c.saldo), 0) + mpSaldo(), disp: bs.reduce((a, b) => a + dispBanco(b).total, 0) + Math.max(mpSaldo(), 0) }; } };
-{ const s = document.createElement('script'); s.src = 'flujo.js?v=' + VERSION; document.body.appendChild(s); }
+{ const s = document.createElement('script'); s.src = 'flujo.js?v=' + VERSION; s.onload = () => { if (vistaAct === 'manana' && !$('cab').hidden) TES.pintarManana(); }; document.body.appendChild(s); }
 sesionValida().then((ses) => { const ok = !!ses; mostrar(ok); if (ok) { cargar(); vigilar(); } }).catch(() => mostrar(false));
 sb.auth.onAuthStateChange((ev, ses) => { if (ev === 'SIGNED_IN' && ses && !datos.length) { mostrar(true); cargar(); } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('cab').hidden) cargar(); });

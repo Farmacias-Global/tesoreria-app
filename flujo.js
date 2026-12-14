@@ -80,7 +80,7 @@
       const { data, error } = await sb.rpc('cargar_cash', { meta: { archivo: file.name, factor, desde: dias[0].fecha, hasta: dias[dias.length - 1].fecha }, dias, items });
       if (error) throw error;
       aviso(`Listo: Cash cargado (${data.items} compromisos${data.fechas_movidas ? `, ${data.fechas_movidas} con fecha movida que se mantiene` : ''}).`, true);
-      F = null; await abrir();
+      F = null; if ($('manana') && !$('manana').hidden) await pintarManana(); else await abrir();
     } catch (e) { aviso('No se pudo subir el Cash: ' + (e.message || e), true); }
   }
 
@@ -244,7 +244,7 @@
       if (nuevas.length) { const { error } = await sb.from('cash_fecha').upsert(nuevas); if (error) throw error; }
       if (vuelven.length) { const { error } = await sb.from('cash_fecha').delete().in('clave', vuelven.map((x) => x.clave)); if (error) throw error; }
       for (const x of nuevas) F.fx[x.clave] = x; for (const x of vuelven) delete F.fx[x.clave];
-      sim = {}; aviso(`Guardado: ${filas.length} fecha${filas.length > 1 ? 's' : ''}. Ya lo ven todos.`, true); pintar();
+      sim = {}; aviso(`Guardado: ${filas.length} fecha${filas.length > 1 ? 's' : ''}. Ya lo ven todos.`, true); refrescar();
     } catch (e) { aviso('No se pudo guardar: ' + (e.message || e), true); }
   }
   function excel() {
@@ -254,6 +254,58 @@
     const comp = F.items.map((it) => ({ 'Fecha Cash': T.comoFecha(it.fecha), 'Fecha app': T.comoFecha(fechaDe(it)), Movida: fechaDe(it) !== it.fecha ? (sim[it.clave] ? 'simulada' : 'guardada') : '',
       Columna: COLS[it.col].n, Rubro: it.rubro, Proveedor: it.proveedor, 'N°': it.nro, Sociedad: it.soc, Monto: it.monto, Vence: it.vence ? T.comoFecha(it.vence) : '', Rigidez: it.rigidez, Tope: it.tope ? T.comoFecha(it.tope) : '', Situación: it.situacion }));
     T.bajarExcel(`Flujo_${hoy().split('-').reverse().join('')}.xlsx`, [['Flujo', flujo, [11, 6, 16, 16, 14, 16, 18, 16, 18, 20, 16, 18, 16, 18]], ['Compromisos', comp, [11, 11, 9, 30, 22, 36, 16, 9, 16, 11, 14, 11, 16]]]);
+  }
+
+  // ---------- "¿Qué tengo para mañana?" (pantalla principal, 14/12) ----------
+  const GRUPOS = [['F', 'No tildados · financiero'], ['G', 'No tildados · resto'], ['E', 'Resto de egresos'], ['J', 'Mercadería aprobada']];
+  const abiertosMn = new Set(); let cargando = null;
+  document.addEventListener('toggle', (e) => { const g = e.target.dataset && e.target.dataset.g; if (g) e.target.open ? abiertosMn.add(g) : abiertosMn.delete(g); }, true);
+  async function pintarManana() {
+    const box = $('manana'); if (!box || box.hidden) return;
+    if (!F) {
+      box.innerHTML = '<div class="vacio">Cargando…</div>';
+      try { cargando = cargando || cargarDatos(); const x = await cargando; F = F || x; } catch (e) { box.innerHTML = `<div class="vacio">No se pudo leer el Cash (${esc(e.message || e)}).</div>`; return; } finally { cargando = null; }
+    }
+    if (!F.carga) { box.innerHTML = '<div class="vacio">Todavía no se subió ningún Cash.<br><br><button class="btn pri" data-fl="subir">Subir Cash_Completo</button></div>'; return; }
+    const h = hoy(), dia = (F.dias.find((d) => d.fecha > h) || {}).fecha;
+    if (!dia) { box.innerHTML = '<div class="vacio">El Cash cargado no tiene días hábiles después de hoy. Subí uno nuevo.</div>'; return; }
+    if (T.modo) vista.arranque = T.modo() === 'disp' ? 'disp' : 'saldo';
+    const c = calcular(), r = c.filas.find((x) => x.fecha === dia) || { ing: 0, financ: 0, drogs: 0, estimados: 0, neto: 0, saldo: c.ini };
+    const its = F.items.filter((it) => fechaDe(it) === dia);
+    const suma = (cols) => its.filter((it) => cols.includes(it.col)).reduce((t, x) => t + x.monto, 0);
+    const compras = suma(['L', 'M']);
+    const comp = suma(['F', 'G', 'E', 'J']) + r.drogs + r.estimados + (vista.fact ? suma(['L']) : 0) + (vista.pres ? suma(['M']) : 0);
+    const M = (v) => $$(v / 1e6, 1), cls = (v) => (v < 0 ? 'neg' : v > 0 ? 'pos' : '');
+    const nSim = Object.keys(sim).length;
+    const grupo = (lab, xs, extra = '') => (xs.length ? `<details class="mn-g" data-g="${esc(lab)}" ${abiertosMn.has(lab) ? 'open' : ''}><summary><span>${lab} <small>(${xs.length})</small>${extra}</span><b class="num ${cls(xs.reduce((t, x) => t + x.monto, 0))}">${M(xs.reduce((t, x) => t + x.monto, 0))}</b></summary>
+      <div class="mn-its">${xs.sort((a, b) => a.monto - b.monto).map(item).join('')}</div></details>` : '');
+    const cg = F.carga, sb0 = T.ultimaAct ? T.ultimaAct() : '';
+    box.innerHTML = `<div class="mn">
+      <div class="mn-q">¿Qué tengo para mañana?</div>
+      <h2 class="mn-dia">${['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'][new Date(dia + 'T12:00:00').getDay()]} ${dd(dia)}</h2>
+      ${nSim ? `<div class="fl-sim"><b>${nSim} fecha${nSim > 1 ? 's' : ''} movida${nSim > 1 ? 's' : ''} (simulación).</b><div class="fl-simb"><button class="btn pri" data-fl="guardar">Guardar para todos</button><button class="btn sec" data-fl="descartar">Descartar</button></div></div>` : ''}
+      <div class="mn-card">
+        <div class="mn-l">Compromisos a pagar · millones $</div>
+        <div class="mn-big num ${cls(comp)}">${M(comp)}<small>M</small></div>
+        <div class="mn-grid">
+          <div><small>Ingresos estimados</small><b class="num ${cls(r.ing)}">${M(r.ing)}</b></div>
+          <div><small>Financiación</small><b class="num ${cls(r.financ)}">${M(r.financ)}</b></div>
+          <div><small>Resultado del día</small><b class="num ${cls(r.neto)}">${M(r.neto)}</b></div>
+          <div><small>Saldo proyectado</small><b class="num ${cls(r.saldo)}">${M(r.saldo)}</b></div>
+        </div>
+        ${compras ? `<div class="mn-ap"><span>Compras a proveedores informadas (aparte)</span><span class="num">${M(compras)} M</span></div>` : ''}
+      </div>
+      ${GRUPOS.map(([k, lab]) => grupo(lab, its.filter((it) => it.col === k))).join('')}
+      ${grupo('Compras a proveedores', its.filter((it) => it.col === 'L' || it.col === 'M'), ' <small>· informativas</small>')}
+      ${r.drogs ? `<div class="mn-g1"><span>Droguerías</span><b class="num neg">${M(r.drogs)}</b></div>` : ''}${r.estimados ? `<div class="mn-g1"><span>Egresos estimados</span><b class="num neg">${M(r.estimados)}</b></div>` : ''}
+      <div class="mn-nota">Compromisos del próximo día hábil según el Cash. Montos en millones de $. Tocá un grupo para ver los pagos y cambiarles la fecha.</div>
+      <div class="mn-src">Fuente: Cash ${esc(cg.archivo || '')} (subido ${esc(ddy(String(cg.subido_en).slice(0, 10)))} ${esc(String(cg.subido_en).slice(11, 16))}) · saldo proyectado desde ${vista.arranque === 'disp' ? 'el disponible' : 'el saldo'} de los bancos${sb0 ? ' actualizado ' + esc(sb0) : ''}.
+        <button class="lnk" data-fl="subir">Subir Cash nuevo</button></div>
+    </div>`;
+  }
+  function refrescar() {
+    if ($('hoja').classList.contains('on') && $('hoja').querySelector('.panel').classList.contains('ancho')) pintar();
+    pintarManana();
   }
 
   async function abrir() {
@@ -275,14 +327,14 @@
     if (k === 'subir') $('fCash').click();
     else if (k === 'abrirFlujo') abrir();
     else if (!F || !F.carga) return;
-    else if (k === 'tab') { vista.tab = v; pintar(); }
-    else if (k === 'arr') { vista.arranque = v; pintar(); }
-    else if (k === 'modo') { vista.modo = v; pintar(); }
-    else if (k === 'abrir') { vista.abiertos.has(v) ? vista.abiertos.delete(v) : vista.abiertos.add(v); pintar(); }
-    else if (k === 'dia') { const d = 'd' + v; vista.abiertos.has(d) ? vista.abiertos.delete(d) : vista.abiertos.add(d); pintar(); }
-    else if (k === 'orig') { const it = F.items.find((i) => i.clave === v); if (it) { if (F.fx[v]) sim[v] = it.fecha; else delete sim[v]; pintar(); } }
+    else if (k === 'tab') { vista.tab = v; refrescar(); }
+    else if (k === 'arr') { vista.arranque = v; refrescar(); }
+    else if (k === 'modo') { vista.modo = v; refrescar(); }
+    else if (k === 'abrir') { vista.abiertos.has(v) ? vista.abiertos.delete(v) : vista.abiertos.add(v); refrescar(); }
+    else if (k === 'dia') { const d = 'd' + v; vista.abiertos.has(d) ? vista.abiertos.delete(d) : vista.abiertos.add(d); refrescar(); }
+    else if (k === 'orig') { const it = F.items.find((i) => i.clave === v); if (it) { if (F.fx[v]) sim[v] = it.fecha; else delete sim[v]; refrescar(); } }
     else if (k === 'guardar') guardar();
-    else if (k === 'descartar') { sim = {}; pintar(); }
+    else if (k === 'descartar') { sim = {}; refrescar(); }
     else if (k === 'excel') excel();
   });
   document.addEventListener('change', (e) => {
@@ -293,9 +345,9 @@
       const it = F.items.find((i) => i.clave === t.dataset.clave); if (!it) return;
       const guard = F.fx[it.clave] ? F.fx[it.clave].fecha : it.fecha;
       if (t.value === guard) delete sim[it.clave]; else sim[it.clave] = t.value;
-      pintar();
-    } else if (t.dataset.flc) { vista[t.dataset.flc] = t.checked; pintar(); }
-    else if (t.dataset.fls) { vista.col = t.value; pintar(); }
+      refrescar();
+    } else if (t.dataset.flc) { vista[t.dataset.flc] = t.checked; refrescar(); }
+    else if (t.dataset.fls) { vista.col = t.value; refrescar(); }
   });
   let tq = null;
   document.addEventListener('input', (e) => {
@@ -304,5 +356,5 @@
     tq = setTimeout(() => { vista.filtro = v; pintar(); const q = document.querySelector('.fl-q'); if (q) { q.focus(); q.setSelectionRange(v.length, v.length); } }, 300);
   });
   T.flujoCerrado = () => { $('hoja').querySelector('.panel').classList.remove('ancho'); };
-  T.abrirFlujo = abrir;
+  T.abrirFlujo = abrir; T.pintarManana = pintarManana;
 })();
