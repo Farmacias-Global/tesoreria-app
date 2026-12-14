@@ -84,6 +84,69 @@
     } catch (e) { aviso('No se pudo subir el Cash: ' + (e.message || e), true); }
   }
 
+  // ---------- planilla "Venta de cheques UNIFICADO" (banco donde se vendió cada cheque de financiación) ----------
+  // Cada hoja tiene su formato. Se toma, fila por fila: el banco (escrito en la fila o en un título arriba),
+  // los números de cheque (8 dígitos), los importes y las fechas.
+  const BANCOS = [['BPN', /\bbpn\b|neuquen/], ['Macro', /macro/], ['Galicia', /galicia/], ['BBVA', /bbva|frances/], ['Hipotecario', /hipo/], ['Nación', /\bbna\b|nacion/],
+    ['Supervielle', /supervielle/], ['Credicoop', /credicoop/], ['Santander', /santander/], ['Patagonia', /patagonia/], ['Comafi', /comafi/], ['ICBC', /icbc/], ['Chubut', /chubut/]];
+  const sinTilde = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const bancoDeTexto = (t) => { const x = sinTilde(t); for (const [b, rx] of BANCOS) if (rx.test(x)) return b; return null; };
+  async function subirVenta(file) {
+    const aviso = decir;
+    aviso('Leyendo ' + file.name + '…');
+    try {
+      const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellDates: true });
+      const filas = [];
+      for (const hoja of wb.SheetNames) {
+        const a = XLSX.utils.sheet_to_json(wb.Sheets[hoja], { header: 1, raw: true });
+        let ctx = null;
+        for (const r of a) {
+          if (!r || !r.length) continue;
+          let b = null; const ch = [], imp = [], fe = [];
+          for (const c of r) {
+            if (typeof c === 'string') {
+              if (c.length < 40 && bancoDeTexto(c)) b = bancoDeTexto(c);
+              if (/^\s*\d{8}\s*$/.test(c)) ch.push(c.trim().replace(/^0+/, ''));
+            } else if (typeof c === 'number') {
+              if (Number.isInteger(c) && c >= 1e7 && c < 1e8) ch.push(String(c));
+              if (c >= 1e5) imp.push(Math.round(c * 100) / 100);
+            } else if (c instanceof Date) fe.push(fechaXL(c));
+          }
+          if (b && !ch.length && !imp.length) { ctx = b; continue; }
+          const bk = b || ctx; if (!bk) continue;
+          for (const x of ch) filas.push({ cheque: x, banco: bk, importe: '', fecha: '', hoja });
+          if (!ch.length) for (const i of imp) for (const f of fe) filas.push({ cheque: '', banco: bk, importe: i, fecha: f, hoja });
+        }
+      }
+      if (!filas.length) { aviso('No encontré cheques con banco en esa planilla.', true); return; }
+      aviso(`Subiendo ${filas.length} filas…`);
+      const { data, error } = await sb.rpc('cargar_venta_cheques', { filas });
+      if (error) throw error;
+      F = null; await cargarYPintar();
+      const fin = F && F.items ? F.items.filter((i) => i.col === 'F') : [], con = fin.filter((i) => bancoDe(i));
+      aviso(`Listo: planilla cargada. ${con.length} de ${fin.length} cheques de financiación del Cash tienen banco.`, true);
+      refrescar();
+    } catch (e) { aviso('No se pudo subir la planilla: ' + (e.message || e), true); }
+  }
+  async function cargarYPintar() { if ($('manana') && !$('manana').hidden) await pintarManana(); else await abrir(); }
+  // banco de un cheque de financiación: por número de cheque; si no está, por importe y vencimiento (día y mes iguales, año ±1)
+  function bancoDe(it) {
+    if (it.col !== 'F' || !F || !F.venta) return null;
+    if (it._b !== undefined) return it._b;
+    const n = String(it.nro || '').replace(/\D/g, '').replace(/^0+/, '');
+    let b = n && F.venta.porCheque[n] ? { banco: F.venta.porCheque[n], seguro: true } : null;
+    if (!b && it.vence) {
+      const imp = Math.round(-it.monto * 100) / 100, v = it.vence;
+      const c = new Set((F.venta.porImporte[imp.toFixed(2)] || []).filter((x) => x.fecha.slice(5) === v.slice(5) && Math.abs(+x.fecha.slice(0, 4) - +v.slice(0, 4)) <= 1).map((x) => x.banco));
+      if (c.size === 1) b = { banco: [...c][0], seguro: false };
+    }
+    it._b = b; return b;
+  }
+  function porBanco(xs) {
+    const t = {}; for (const it of xs) { const b = (bancoDe(it) || {}).banco || 'Sin dato'; t[b] = (t[b] || 0) + it.monto; }
+    return Object.entries(t).sort((a, b) => a[1] - b[1]);
+  }
+
   // ---------- datos ----------
   async function todo(tabla, q) {
     let out = [];
@@ -98,13 +161,19 @@
     if (error) throw error;
     if (!cg.length) return { carga: null };
     const carga = cg[0];
-    const [dias, items, fechas] = await Promise.all([
+    const [dias, items, fechas, venta] = await Promise.all([
       todo('cash_dia', (q) => q.select('*').eq('carga_id', carga.id).order('fecha')),
       todo('cash_item', (q) => q.select('*').eq('carga_id', carga.id).order('n')),
       todo('cash_fecha', (q) => q.select('*')),
+      todo('cheques_vendidos', (q) => q.select('cheque,banco,importe,fecha').order('id')).catch(() => []),
     ]);
     const fx = Object.fromEntries(fechas.map((f) => [f.clave, f]));
-    return { carga, dias, items: items.map((i) => ({ ...i, monto: Number(i.monto) })), fx };
+    const v = { porCheque: {}, porImporte: {}, filas: venta.length };
+    for (const r of venta) {
+      if (r.cheque) v.porCheque[r.cheque] = r.banco;
+      else if (r.importe != null && r.fecha) (v.porImporte[Number(r.importe).toFixed(2)] = v.porImporte[Number(r.importe).toFixed(2)] || []).push(r);
+    }
+    return { carga, dias, items: items.map((i) => ({ ...i, monto: Number(i.monto) })), fx, venta: venta.length ? v : null };
   }
 
   // ---------- cálculo ----------
@@ -164,8 +233,8 @@
     const cg = F.carga;
     let html = `<div class="fl-top">
       <div class="fl-meta">Cash <b>${esc(cg.archivo || '')}</b> · subido ${esc(ddy(String(cg.subido_en).slice(0, 10)))} ${esc(String(cg.subido_en).slice(11, 16))} por ${esc((cg.subido_por || '').split('@')[0])}</div>
-      <div class="fl-bts"><button class="lnk" data-fl="subir">Subir Cash nuevo</button><button class="lnk" data-fl="excel">Excel</button></div></div>
-      <div class="fl-tabs" role="tablist"><button data-fl="tab:flujo" aria-pressed="${vista.tab === 'flujo'}">Flujo</button><button data-fl="tab:comp" aria-pressed="${vista.tab === 'comp'}">Compromisos</button></div>`;
+      <div class="fl-bts"><button class="lnk" data-fl="subir">Subir Cash nuevo</button><button class="lnk" data-fl="venta">Subir Venta de cheques</button><button class="lnk" data-fl="excel">Excel</button></div></div>
+      <div class="fl-tabs" role="tablist"><button data-fl="tab:flujo" aria-pressed="${vista.tab === 'flujo'}">Flujo</button><button data-fl="tab:comp" aria-pressed="${vista.tab === 'comp'}">Compromisos</button><button data-fl="tab:banco" aria-pressed="${vista.tab === 'banco'}">Financiación por banco</button></div>`;
     if (nSim) html += `<div class="fl-sim"><b>${nSim} fecha${nSim > 1 ? 's' : ''} movida${nSim > 1 ? 's' : ''} (simulación).</b> Saldo mínimo: ${millones(base.min.saldo)} el ${dd(base.min.fecha)} → <b class="num ${c.min.saldo < 0 ? 'neg' : ''}">${millones(c.min.saldo)}</b> el ${dd(c.min.fecha)}
       <div class="fl-simb"><button class="btn pri" data-fl="guardar">Guardar para todos</button><button class="btn sec" data-fl="descartar">Descartar</button></div></div>`;
     if (vista.tab === 'flujo') {
@@ -198,7 +267,8 @@
         html += Object.entries(sem).map(([l, rs]) => fila(`sem. ${dd(l)}`, rs, l, true) + (vista.abiertos.has(l) ? `<div class="fl-sub">${rs.map(linDia).join('')}</div>` : '')).join('');
       }
       html += '</div><div class="nota">Igual que el Cash: Facturado y Presupuestado no descuentan salvo que los tildes. Los compromisos vencidos se cuentan hoy. Tocá un día para ver y mover sus pagos.</div>';
-    } else html += compromisos();
+    } else if (vista.tab === 'banco') html += financPorBanco();
+    else html += compromisos();
     $('hMovs').innerHTML = html;
   }
   function detalleDia(r) {
@@ -207,7 +277,7 @@
     let h = '<div class="fl-det">' + lin('Ingresos estimados', r.ing) + lin('Financiación (cheques descontados)', r.financ) + lin('Droguerías', r.drogs) + lin('Egresos estimados', r.estimados);
     for (const c of Object.keys(COLS)) {
       const xs = its.filter((it) => it.col === c); if (!xs.length) continue;
-      h += `<details class="fl-g"><summary><span>${COLS[c].n} · ${xs.length}</span>${cel(xs.reduce((t, x) => t + x.monto, 0))}</summary>${xs.sort((a, b) => a.monto - b.monto).map(item).join('')}</details>`;
+      h += `<details class="fl-g"><summary><span>${COLS[c].n} · ${xs.length}${c === 'F' && F.venta ? `<small class="fl-pb">${porBanco(xs).map(([b, v]) => `${esc(b)} ${millones(v)}`).join(' · ')}</small>` : ''}</span>${cel(xs.reduce((t, x) => t + x.monto, 0))}</summary>${xs.sort((a, b) => a.monto - b.monto).map(item).join('')}</details>`;
     }
     return h + '</div>';
   }
@@ -215,11 +285,32 @@
     const f = fechaDe(it), movida = f !== it.fecha, guardada = F.fx[it.clave] && !sim[it.clave];
     const fuera = it.tope && f > it.tope && /FIJA|FIN DE MES/i.test(it.rigidez);
     return `<div class="fl-it ${movida ? 'mov' : ''}">
-      <div class="fl-itx"><b>${esc(it.proveedor)}</b><small>${esc(it.rubro)}${it.nro ? ' · ' + esc(it.nro) : ''}${it.soc ? ' · ' + esc(it.soc) : ''}${it.rigidez && it.rigidez !== 'S/D' ? ' · ' + esc(it.rigidez) : ''}${it.tope ? ' · tope ' + dd(it.tope) : ''}${it.situacion ? ' · ' + esc(it.situacion) : ''}</small>
+      <div class="fl-itx"><b>${esc(it.proveedor)}</b><small>${it.col === 'F' ? (bancoDe(it) ? `<span class="fl-bco">vendido en ${esc(bancoDe(it).banco)}${bancoDe(it).seguro ? '' : ' (por importe y fecha)'}</span> · ` : '<span class="fl-bco sd">banco sin dato</span> · ') : ''}${esc(it.rubro)}${it.nro ? ' · ' + esc(it.nro) : ''}${it.soc ? ' · ' + esc(it.soc) : ''}${it.rigidez && it.rigidez !== 'S/D' ? ' · ' + esc(it.rigidez) : ''}${it.tope ? ' · tope ' + dd(it.tope) : ''}${it.situacion ? ' · ' + esc(it.situacion) : ''}</small>
       ${movida ? `<small class="fl-mv">Cash: ${dd(it.fecha)} → ${guardada ? 'guardada' : 'simulada'} ${dd(f)}${guardada ? ' por ' + esc((F.fx[it.clave].usuario || '').split('@')[0]) : ''}${fuera ? ' · <b>pasa la fecha tope</b>' : ''}</small>` : ''}</div>
       <span class="num ${it.monto < 0 ? 'neg' : ''}">${$$(it.monto, 0)}</span>
       <input type="date" class="fl-f" data-clave="${esc(it.clave)}" value="${f}" aria-label="Fecha de pago">
       ${movida ? `<button class="lnk" data-fl="orig:${esc(it.clave)}" title="Volver a la fecha del Cash">↺</button>` : ''}</div>`;
+  }
+  // cheques de financiación que vencen, por banco donde se vendieron, por día / semana / mes
+  function financPorBanco() {
+    if (!F.venta) return '<div class="vacio">Subí la planilla "Venta de cheques UNIFICADO" para ver en qué banco se vendió cada cheque.<br><br><button class="btn pri" data-fl="venta">Subir Venta de cheques</button></div>';
+    const h = hoy(), fin = sumar(h, DIAS);
+    const xs = F.items.filter((it) => it.col === 'F').map((it) => ({ it, f: fechaDe(it) < h ? h : fechaDe(it) })).filter((x) => x.f <= fin);
+    const per = (f) => (vista.modo === 'dias' ? f : vista.modo === 'meses' ? f.slice(0, 7) : lunes(f));
+    const etq = (k) => (vista.modo === 'dias' ? `${nomDia(k)} ${dd(k)}` : vista.modo === 'meses' ? ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'][+k.slice(5) - 1] + ' ' + k.slice(2, 4) : `sem. ${dd(k)}`);
+    const tot = {}, grid = {};
+    for (const { it, f } of xs) { const b = (bancoDe(it) || {}).banco || 'Sin dato', k = per(f); tot[b] = (tot[b] || 0) + it.monto; ((grid[k] = grid[k] || {})[b] = (grid[k][b] || 0) + it.monto); }
+    const bs = Object.keys(tot).sort((a, b) => (a === 'Sin dato') - (b === 'Sin dato') || tot[a] - tot[b]);
+    const cols = `grid-template-columns:1.1fr repeat(${bs.length + 1},1fr)`;
+    let html = `<div class="fl-ops"><button class="chip2" data-fl="modo:dias" aria-pressed="${vista.modo === 'dias'}">Por día</button><button class="chip2" data-fl="modo:semanas" aria-pressed="${vista.modo === 'semanas'}">Por semana</button><button class="chip2" data-fl="modo:meses" aria-pressed="${vista.modo === 'meses'}">Por mes</button></div>
+      <div class="fl-meta">Cheques de financiación pendientes que vencen en los próximos 180 días, según el banco donde se vendieron.${tot['Sin dato'] ? ' "Sin dato": el cheque no figura en la planilla de venta.' : ''}</div>
+      <div class="fl-bt"><div class="fl-bh" style="${cols}"><span>${vista.modo === 'dias' ? 'Día' : vista.modo === 'meses' ? 'Mes' : 'Semana'}</span>${bs.map((b) => `<span>${esc(b)}</span>`).join('')}<span>Total</span></div>`;
+    for (const k of Object.keys(grid).sort()) {
+      const g = grid[k], t = Object.values(g).reduce((a, v) => a + v, 0);
+      html += `<div class="fl-br" style="${cols}"><span>${etq(k)}</span>${bs.map((b) => cel(g[b] || 0)).join('')}<span class="num b neg">${millones(t)}</span></div>`;
+    }
+    const tt = Object.values(tot).reduce((a, v) => a + v, 0);
+    return html + `<div class="fl-br tot" style="${cols}"><span>Total</span>${bs.map((b) => `<span class="num b neg">${millones(tot[b])}</span>`).join('')}<span class="num b neg">${millones(tt)}</span></div></div>`;
   }
   function compromisos() {
     const q = vista.filtro.toLowerCase();
@@ -282,6 +373,7 @@
     const comp = suma(['F', 'G', 'E', 'J']) + r.drogs + r.estimados + (vista.fact ? suma(['L']) : 0) + (vista.pres ? suma(['M']) : 0);
     const M = (v) => $$(v / 1e6, 1), cls = (v) => (v < 0 ? 'neg' : v > 0 ? 'pos' : '');
     const nSim = Object.keys(sim).length;
+    const pb = (xs) => (F.venta && xs.length ? `<small class="mn-pb">${porBanco(xs).map(([b, v]) => `${esc(b)} ${M(v)}`).join(' · ')}</small>` : '');
     const grupo = (lab, xs, extra = '') => (xs.length ? `<details class="mn-g" data-g="${esc(lab)}" ${abiertosMn.has(lab) ? 'open' : ''}><summary><span>${lab} <small>(${xs.length})</small>${extra}</span><b class="num ${cls(xs.reduce((t, x) => t + x.monto, 0))}">${M(xs.reduce((t, x) => t + x.monto, 0))}</b></summary>
       <div class="mn-its">${xs.sort((a, b) => a.monto - b.monto).map(item).join('')}</div></details>` : '');
     const cg = F.carga, sb0 = T.ultimaAct ? T.ultimaAct() : '';
@@ -300,12 +392,12 @@
         </div>
         ${compras ? `<div class="mn-ap"><span>Compras a proveedores informadas (aparte)</span><span class="num">${M(compras)} M</span></div>` : ''}
       </div>
-      ${GRUPOS.map(([k, lab]) => grupo(lab, its.filter((it) => it.col === k))).join('')}
+      ${GRUPOS.map(([k, lab]) => grupo(lab, its.filter((it) => it.col === k), k === 'F' ? pb(its.filter((it) => it.col === 'F')) : '')).join('')}
       ${grupo('Compras a proveedores', its.filter((it) => it.col === 'L' || it.col === 'M'), ' <small>· informativas</small>')}
       ${r.drogs ? `<div class="mn-g1"><span>Droguerías</span><b class="num neg">${M(r.drogs)}</b></div>` : ''}${r.estimados ? `<div class="mn-g1"><span>Egresos estimados</span><b class="num neg">${M(r.estimados)}</b></div>` : ''}
       <div class="mn-nota">Compromisos del próximo día hábil según el Cash. Montos en millones de $. Tocá un grupo para ver los pagos y cambiarles la fecha.</div>
       <div class="mn-src">Fuente: Cash ${esc(cg.archivo || '')} (subido ${esc(ddy(String(cg.subido_en).slice(0, 10)))} ${esc(String(cg.subido_en).slice(11, 16))}) · saldo proyectado desde ${vista.arranque === 'disp' ? 'el disponible' : 'el saldo'} de los bancos${sb0 ? ' actualizado ' + esc(sb0) : ''}.
-        <button class="lnk" data-fl="subir">Subir Cash nuevo</button></div>
+        <button class="lnk" data-fl="subir">Subir Cash nuevo</button><button class="lnk" data-fl="venta">Subir Venta de cheques${F.venta ? '' : ' (para ver el banco de cada cheque)'}</button></div>
     </div>`;
   }
   function refrescar() {
@@ -330,6 +422,7 @@
     const t = e.target.closest('[data-fl]'); if (!t) return;
     const [k, v] = t.dataset.fl.split(/:(.*)/s);
     if (k === 'subir') $('fCash').click();
+    else if (k === 'venta') { let i = $('fVenta'); if (!i) { i = document.createElement('input'); i.type = 'file'; i.id = 'fVenta'; i.accept = '.xlsx,.xls,.xlsm'; i.hidden = true; document.body.appendChild(i); } i.click(); }
     else if (k === 'abrirFlujo') abrir();
     else if (!F || !F.carga) return;
     else if (k === 'tab') { vista.tab = v; refrescar(); }
@@ -345,6 +438,7 @@
   document.addEventListener('change', (e) => {
     const t = e.target;
     if (t.id === 'fCash') { const f = t.files[0]; t.value = ''; if (f) subirCash(f); return; }
+    if (t.id === 'fVenta') { const f = t.files[0]; t.value = ''; if (f) subirVenta(f); return; }
     if (!F || !F.carga) return;
     if (t.classList.contains('fl-f') && t.value) {
       const it = F.items.find((i) => i.clave === t.dataset.clave); if (!it) return;

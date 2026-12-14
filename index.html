@@ -232,6 +232,12 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 .fl-simb{display:flex;gap:8px;margin-top:8px}
 .fl-q{flex:1;min-width:180px;font:inherit;font-size:14px;padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
 .fl-ops select{font:inherit;font-size:13px;padding:7px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+.fl-bco{color:var(--celeste)}.fl-bco.sd{color:var(--mut)}
+.fl-pb,.mn-pb{display:block;font-size:11px;color:var(--celeste);font-weight:500;margin-top:2px}
+.fl-bt{font-size:12px;overflow-x:auto}
+.fl-bh,.fl-br{display:grid;gap:6px;text-align:right;padding:7px 6px;border-bottom:1px solid var(--line);min-width:520px}
+.fl-bh{color:var(--mut);font-size:11px}.fl-bh span:first-child,.fl-br span:first-child{text-align:left}
+.fl-br.tot{font-weight:700;border-top:2px solid var(--line)}
 .fl-gh{font-size:12px;font-weight:700;color:var(--celeste);padding:12px 0 2px}
 @media(max-width:600px){.fl-h,.fl-r{grid-template-columns:1fr 1fr 1.1fr}.fl-h span:nth-child(2),.fl-h span:nth-child(3),.fl-r>span:nth-child(2),.fl-r>span:nth-child(3){display:none}
  .fl-it{grid-template-columns:1fr auto;}.fl-it .fl-f{grid-column:1}}
@@ -246,7 +252,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 <script>
 {
 // versión: si en el servidor hay una más nueva, la app se recarga sola (el celu a veces guarda la vieja)
-const VERSION = '2026-12-14-1430';
+const VERSION = '2026-12-14-1530';
 const revisarVersion = () => fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.ok ? r.text() : '').then((v) => { v = v.trim();
   if (/access_token|error_description/.test(location.hash)) return; // volviendo del mail de confirmación: no recargar (se perdería el ingreso)
   if (v && v !== VERSION && sessionStorage.getItem('recargado') !== v) { sessionStorage.setItem('recargado', v); location.replace(location.pathname + '?v=' + v + location.hash); } }).catch(() => {});
