@@ -271,7 +271,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 <script>
 {
 // versión: si en el servidor hay una más nueva, la app se recarga sola (el celu a veces guarda la vieja)
-const VERSION = '2026-12-14-1700b';
+const VERSION = '2026-12-14-1710';
 const revisarVersion = () => fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.ok ? r.text() : '').then((v) => { v = v.trim();
   if (/access_token|error_description/.test(location.hash)) return; // volviendo del mail de confirmación: no recargar (se perdería el ingreso)
   if (v && v !== VERSION && sessionStorage.getItem('recargado') !== v) { sessionStorage.setItem('recargado', v); location.replace(location.pathname + '?v=' + v + location.hash); } }).catch(() => {});
@@ -284,7 +284,7 @@ const KEY_SB = 'sb_publishable_U4uTnuTkFzsq6MbeNRa0TA_YWh_5dhH'; // clave públi
 const sb = supabase.createClient(URL_SB, KEY_SB);
 const ORDEN = ['BPN', 'Credicoop', 'Nacion', 'Galicia', 'Santander', 'Macro', 'Hipotecario', 'Chubut'];
 const NOMBRE = { Nacion: 'Nación' };
-const CLAVE_ROBOT = { 'Mercado Pago': 'mercadopago', BPN: 'bpn', Credicoop: 'credicoop', Nacion: 'nacion', Galicia: 'galicia', Macro: 'macro', Hipotecario: 'hipotecario', Chubut: 'chubut', Santander: 'santander' };
+const CLAVE_ROBOT = { ARCA: 'arca', 'Mercado Pago': 'mercadopago', BPN: 'bpn', Credicoop: 'credicoop', Nacion: 'nacion', Galicia: 'galicia', Macro: 'macro', Hipotecario: 'hipotecario', Chubut: 'chubut', Santander: 'santander' };
 const POR_CUENTA = new Set(['BPN', 'Credicoop', 'Macro', 'Hipotecario', 'Chubut', 'Santander']);
 // categorías del tablero (Informe Diario)
 const TIPOS = ['Tarjeta de credito', 'Obras sociales', 'Mercado pago', 'Efectivo', 'Cuentas corrientes', 'Financiacion', 'Transferencias entre cuentas',
@@ -560,6 +560,7 @@ function vigilar(pedido = false) {
       malos.forEach((k) => fallidos.add(BANCO_JOB[k] || k));
       js.filter((j) => j.resultado === 'success').forEach((j) => fallidos.delete(BANCO_JOB[j.banco] || j.banco));
       await cargar();
+      if (window.TES && TES.alTerminar) TES.alTerminar(js.map((j) => j.banco));
       const ok = u && u.resultado === 'success';
       $('estado').classList.add(ok ? 'bien' : 'mal');
       aviso(ok ? `Listo en ${$('reloj').textContent}, saldos actualizados.`
@@ -799,7 +800,7 @@ $('bCrear').onclick = async () => {
 let yo = '';
 sb.auth.getSession().then((r) => { yo = (r.data.session && r.data.session.user.email) || ''; }).catch(() => {});
 sb.auth.onAuthStateChange((ev, ses) => { yo = (ses && ses.user && ses.user.email) || ''; });
-window.TES = { sb, $, esc, $$, millones, isoDia, aviso, comoFecha, bajarExcel, usuario: () => yo, modo: () => modo,
+window.TES = { actualizar: (b) => actualizar(b), sb, $, esc, $$, millones, isoDia, aviso, comoFecha, bajarExcel, usuario: () => yo, modo: () => modo,
   ultimaAct: () => hora(datos.map((c) => c.actualizado).filter(Boolean).sort().pop()),
   totales: () => { const pesos = datos.filter((c) => !usd(c)); const bs = [...new Set(datos.map((c) => c.banco))];
     return { saldo: pesos.reduce((a, c) => a + Number(c.saldo), 0) + mpSaldo(), disp: bs.reduce((a, b) => a + dispBanco(b).total, 0) + Math.max(mpSaldo(), 0) }; } };
