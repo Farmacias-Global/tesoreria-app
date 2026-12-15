@@ -225,6 +225,15 @@
 
   // ---------- cálculo ----------
   function fechaDe(it) { return sim[it.clave] || (F.fx[it.clave] && F.fx[it.clave].fecha) || it.fecha; }
+  // 15/12 (Carla): un cheque que tenía que debitarse y no entró pasa solo al próximo día hábil.
+  // Los de hoy pasan recién cuando el robot ya leyó los movimientos de hoy (si no, todavía pueden entrar).
+  function sigHabil(f) { return (F.dias.find((d) => d.fecha > f) || {}).fecha || sumar(f, 1); }
+  function noEntro(it) {
+    if (it.col !== 'F' && it.col !== 'G') return false;
+    if (sim[it.clave] || F.fx[it.clave]) return false; // si le moviste la fecha a mano, manda tu fecha
+    const h = hoy(); return it.fecha < h || (it.fecha === h && T.leidoHoy && T.leidoHoy());
+  }
+  function fechaEf(it) { const h = hoy(); if (noEntro(it)) return sigHabil(h); const f = fechaDe(it); return f < h ? h : f; }
   function calcular() {
     const h = hoy(), fin = sumar(h, DIAS);
     const habiles = F.dias.map((d) => d.fecha); const pos = Object.fromEntries(habiles.map((f, i) => [f, i]));
@@ -236,7 +245,7 @@
     const fac = Number(F.carga.factor || 0.88);
     for (const d of F.dias) { const x = D(d.fecha); x.ingresos = Number(d.ingresos); x.financ = Number(d.financ); x.drogs = Number(d.drogs); x.estimados = Number(d.estimados); }
     for (const it of F.items) {
-      const orig = it.fecha < h ? h : it.fecha, nueva = (() => { const f = fechaDe(it); return f < h ? h : f; })();
+      const orig = it.fecha < h ? h : it.fecha, nueva = fechaEf(it);
       D(nueva)[it.col] += it.monto;
       if (it.col === 'F' && nueva !== orig) { const a = mas2(orig), b = mas2(nueva); if (a) D(a).financ += fac * it.monto; if (b) D(b).financ -= fac * it.monto; }
     }
@@ -321,7 +330,7 @@
     $('hMovs').innerHTML = html;
   }
   function detalleDia(r) {
-    const its = F.items.filter((it) => { let f = fechaDe(it); if (f < hoy()) f = hoy(); return f === r.fecha; });
+    const its = F.items.filter((it) => fechaEf(it) === r.fecha);
     const lin = (lab, v) => (v ? `<div class="fl-d"><span>${lab}</span>${cel(v)}</div>` : '');
     let h = '<div class="fl-det">' + lin('Ingresos estimados', r.ing) + lin('Financiación (cheques descontados)', r.financ) + lin('Droguerías', r.drogs) + lin('Egresos estimados', r.estimados);
     for (const c of Object.keys(COLS)) {
@@ -335,6 +344,7 @@
     const fuera = it.tope && f > it.tope && /FIJA|FIN DE MES/i.test(it.rigidez);
     return `<div class="fl-it ${movida ? 'mov' : ''}">
       <div class="fl-itx"><b>${esc(it.proveedor)}</b><small>${it.col === 'F' ? (bancoDe(it) ? `<span class="fl-bco">vendido en ${esc(bancoDe(it).banco)}${bancoDe(it).seguro ? '' : ' (por importe y fecha)'}</span> · ` : '<span class="fl-bco sd">banco sin dato</span> · ') : ''}${esc(it.rubro)}${it.nro ? ' · ' + esc(it.nro) : ''}${it.soc ? ' · ' + esc(it.soc) : ''}${it.rigidez && it.rigidez !== 'S/D' ? ' · ' + esc(it.rigidez) : ''}${it.tope ? ' · tope ' + dd(it.tope) : ''}${it.situacion ? ' · ' + esc(it.situacion) : ''}</small>
+      ${noEntro(it) ? `<small class="fl-mv">No se debitó el ${dd(it.fecha)} → pasa al ${dd(fechaEf(it))}</small>` : ''}
       ${movida ? `<small class="fl-mv">Cash: ${dd(it.fecha)} → ${guardada ? 'guardada' : 'simulada'} ${dd(f)}${guardada ? ' por ' + esc((F.fx[it.clave].usuario || '').split('@')[0]) : ''}${fuera ? ' · <b>pasa la fecha tope</b>' : ''}</small>` : ''}</div>
       <span class="num ${it.monto < 0 ? 'neg' : ''}">${$$(it.monto, 0)}</span>
       <input type="date" class="fl-f" data-clave="${esc(it.clave)}" value="${f}" aria-label="Fecha de pago">
@@ -343,7 +353,7 @@
   // ---------- Resumen por período (día / semana / mes), estilo tarjetas (14/12) ----------
   const EMISOR = { FCIAS: 'Farmacias', FQ: 'Farmaquen' };
   const titulo = (t) => String(t || '').toLowerCase().replace(/(^|\s)\S/g, (x) => x.toUpperCase());
-  const efectiva = (it) => { const f = fechaDe(it), h = hoy(); return f < h ? h : f; };
+  const efectiva = (it) => fechaEf(it);
   // barras: [{lab, v, n, items}] → filas con barra proporcional; cada una se abre con sus compromisos
   function barras(xs, id, M) {
     const mx = Math.max(...xs.map((x) => Math.abs(x.v)), 1);
@@ -422,7 +432,7 @@
   function financPorBanco() {
     if (!F.venta) return '<div class="vacio">Subí la planilla "Venta de cheques UNIFICADO" para ver en qué banco se vendió cada cheque.<br><br><button class="btn pri" data-fl="venta">Subir Venta de cheques</button></div>';
     const h = hoy(), fin = sumar(h, DIAS);
-    const xs = F.items.filter((it) => it.col === 'F').map((it) => ({ it, f: fechaDe(it) < h ? h : fechaDe(it) })).filter((x) => x.f <= fin);
+    const xs = F.items.filter((it) => it.col === 'F').map((it) => ({ it, f: fechaEf(it) })).filter((x) => x.f <= fin);
     const per = (f) => (vista.modo === 'dias' ? f : vista.modo === 'meses' ? f.slice(0, 7) : lunes(f));
     const etq = (k) => (vista.modo === 'dias' ? `${nomDia(k)} ${dd(k)}` : vista.modo === 'meses' ? ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'][+k.slice(5) - 1] + ' ' + k.slice(2, 4) : `sem. ${dd(k)}`);
     const tot = {}, grid = {};
@@ -453,7 +463,7 @@
       <div class="fl-meta">${xs.length} compromisos · total <b class="num">${millones(tot)}</b>${venc.length ? ` · <b class="neg">${venc.length} vencidos (${millones(venc.reduce((t, x) => t + x.monto, 0))})</b>` : ''}</div>`;
     let ant = '';
     for (const it of xs.slice(0, 400)) {
-      let f = fechaDe(it); const g = f < h ? 'Vencidos (se cuentan hoy)' : `${nomDia(f)} ${dd(f)}`;
+      const f = fechaEf(it); const g = fechaDe(it) < h && !noEntro(it) ? 'Vencidos (se cuentan hoy)' : `${nomDia(f)} ${dd(f)}`;
       if (g !== ant) { html += `<div class="fl-gh">${g}</div>`; ant = g; }
       html += item(it);
     }
@@ -498,7 +508,7 @@
     if (!dia) { box.innerHTML = '<div class="vacio">El Cash cargado no tiene días hábiles después de hoy. Subí uno nuevo.</div>'; return; }
     if (T.modo) vista.arranque = T.modo() === 'disp' ? 'disp' : 'saldo';
     const c = calcular(), r = c.filas.find((x) => x.fecha === dia) || { ing: 0, financ: 0, drogs: 0, estimados: 0, neto: 0, saldo: c.ini };
-    const its = F.items.filter((it) => fechaDe(it) === dia);
+    const its = F.items.filter((it) => fechaEf(it) === dia);
     const suma = (cols) => its.filter((it) => cols.includes(it.col)).reduce((t, x) => t + x.monto, 0);
     const compras = suma(['L', 'M']);
     const comp = suma(['F', 'G', 'E', 'J']) + (r.T || 0) + r.drogs + r.estimados + (vista.fact ? suma(['L']) : 0) + (vista.pres ? suma(['M']) : 0);
