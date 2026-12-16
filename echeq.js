@@ -139,7 +139,7 @@
     const el = $('echeq'); if (!el) return;
     el.innerHTML = '<div class="mn-card"><div class="mn-l">ECHEQ a emitir</div><p>Cargando…</p></div>';
     try { await cargar(); } catch (e) { el.innerHTML = `<div class="mn-card"><div class="mn-l">ECHEQ a emitir</div><p class="mal">No se pudo leer: ${esc(e.message)}</p></div>`; return; }
-    const cr = cruzar(), listos = cr.filter((c) => c.ok && c.arch && c.arch.estado === 'subido');
+    const cr = cruzar(), listos = cr.filter((c) => c.ok && c.arch && ['subido', 'revisar', 'error'].includes(c.arch.estado));
     const totA = datos.aut.reduce((s, a) => s + Number(a.importe || 0), 0), totF = cr.reduce((s, c) => s + c.filas.reduce((x, r) => x + r.importe, 0), 0);
     el.innerHTML = `<div class="mn-card"><div class="mn-l">ECHEQ a emitir en Credicoop</div>
       <div class="eq-ops"><label>Día de la OP <input type="date" id="eqFecha" value="${fecha}"></label>
@@ -165,7 +165,7 @@
     if (k === 'op') $('eqOP').click();
     if (k === 'arch') $('eqArch').click();
     if (k === 'enviar') {
-      const listos = cruzar().filter((c) => c.ok && c.arch && c.arch.estado === 'subido');
+      const listos = cruzar().filter((c) => c.ok && c.arch && ['subido', 'revisar', 'error'].includes(c.arch.estado));
       if (!listos.length) return;
       const tot = listos.reduce((s, c) => s + c.filas.reduce((x, r) => x + r.importe, 0), 0);
       if (!confirm(`Se van a cargar en Credicoop ${listos.length} archivo(s) por $ ${M(tot)} (${listos.map((c) => c.s).join(', ')}), SIN firmar. ¿Seguir?`)) return;
