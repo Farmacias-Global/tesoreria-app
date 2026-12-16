@@ -133,7 +133,7 @@
   }
 
   const BANCO = { subido: ['', 'En la app'], enviar: ['amb', 'Enviado al robot…'], cargando: ['amb', 'Cargando en Credicoop…'], cargado: ['ok', 'Cargado en Credicoop (falta firma)'],
-    revisar: ['amb', 'Revisar en Credicoop'], error: ['mal', 'Error al cargar'], firmado: ['ok', 'Emitido'] };
+    revisar: ['amb', 'Revisar en Credicoop'], error: ['mal', 'Error al cargar'], firmado: ['ok', '✓ Firmado y emitido'] };
 
   async function pintar() {
     const el = $('echeq'); if (!el) return;
@@ -155,6 +155,7 @@
             <span class="${c.ok ? 'ok' : 'mal'}">${c.ok ? '✓' : '✗'} Coincide con la OP</span><small class="d">importe, fecha de pago y beneficiario</small>
             <span class="ok">✓ El banco importó lo mismo</span><small class="d">controlado por el robot antes de enviar a la firma ${esc(hora(c.arch.actualizado))}</small></td></tr>`; }).join('')}
       </tbody></table></div>
+      <div class="eq-ops"><button class="btn sec" data-eq="estado">Ver si ya se firmó</button></div>
       <div class="mn-src">Total a firmar: <b>$ ${M(aFirmar.reduce((s, c) => s + c.filas.reduce((x, r) => x + r.importe, 0), 0))}</b> en ${aFirmar.reduce((s, c) => s + c.filas.length, 0)} cheque(s). Se firma en Credicoop → Firmar operaciones.</div></div>` : '';
     el.innerHTML = firma + `<div class="mn-card"><div class="mn-l">ECHEQ a emitir en Credicoop</div>
       <div class="eq-ops"><label>Día de la OP <input type="date" id="eqFecha" value="${fecha}"></label>
@@ -179,6 +180,7 @@
     const k = b.dataset.eq;
     if (k === 'op') $('eqOP').click();
     if (k === 'arch') $('eqArch').click();
+    if (k === 'estado') { T.actualizar('ECHEQ'); return; }
     if (k === 'enviar') {
       const listos = cruzar().filter((c) => c.ok && c.arch && ['subido', 'revisar', 'error'].includes(c.arch.estado));
       if (!listos.length) return;
