@@ -37,14 +37,15 @@
   async function cargar() {
     const [a, b, adm] = await Promise.all([
       sb.from('echeq_aut').select('*').eq('fecha_op', fecha).order('soc'),
-      sb.from('echeq_arch').select('id,fecha_op,soc,archivo,filas,estado,detalle,subido_por,creado,actualizado').eq('fecha_op', fecha).order('creado'),
+      sb.from('echeq_arch').select('id,fecha_op,soc,archivo,filas,estado,detalle,subido_por,creado,actualizado,autorizado').eq('fecha_op', fecha).order('creado'),
       sb.rpc('es_admin_claves'),
     ]);
     if (a.error || b.error) throw new Error((a.error || b.error).message);
     datos = { aut: a.data || [], arch: b.data || [] }; esAdmin = !!adm.data;
   }
 
-  // ---- 1) OP autorizada
+  // ---- 1) OP autorizada. 16/12: puede haber varias OP por día (Del Sud, Farmaquen...): una OP con el mismo nombre de archivo reemplaza
+  // solo sus renglones que todavía no se usaron; lo que ya se mandó a Credicoop queda congelado.
   async function subirOP(f) {
     const { wb } = await leerLibro(f);
     const ws = wb.Sheets[wb.SheetNames[0]], filas = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null });
@@ -57,28 +58,27 @@
     for (const r of filas.slice(h + 1)) {
       if (!r[iS] || !num(r[iI])) continue;
       const cuit = digitos(r[iC]);
-      out.push({ fecha_op: fecha, soc: SOC[cuit] || NOMBRE[normal(r[iS])] || null, sociedad: String(r[iS]).trim(), cuit, importe: Math.round(num(r[iI]) * 100) / 100,
-        fecha_pago: fechaDe(r[iF]), nro: iN >= 0 && r[iN] ? digitos(r[iN]) : null, beneficiario_cuit: iB >= 0 && r[iB] ? digitos(r[iB]) : null }); // el beneficiario solo se controla si la OP lo trae
+      out.push({ fecha_op: fecha, op: f.name, soc: SOC[cuit] || NOMBRE[normal(r[iS])] || null, sociedad: String(r[iS]).trim(), cuit, importe: Math.round(num(r[iI]) * 100) / 100,
+        fecha_pago: fechaDe(r[iF]), nro: iN >= 0 && r[iN] ? digitos(r[iN]) : null, beneficiario_cuit: iB >= 0 && r[iB] ? digitos(r[iB]) : null });
     }
     if (!out.length) throw new Error('La OP no tiene renglones con importe');
     // 16/12 Carla: el CUIT del beneficiario viene en el Excel (columna "CUIT BENEFICIARIO"), uno por renglón
     if (iB >= 0) {
       const malos = out.filter((o) => !o.beneficiario_cuit || o.beneficiario_cuit.length !== 11);
       if (malos.length) throw new Error(`falta o está mal el CUIT del beneficiario en ${malos.length} renglón(es): ${malos.slice(0, 5).map((o) => o.sociedad + ' ' + M(o.importe)).join(', ')}`);
-    }
-    // si la OP no trae esa columna, se pregunta una vez para toda la OP
-    else if (out.some((o) => !o.beneficiario_cuit)) {
+    } else {
       const sug = /OP_FQ/i.test(f.name) ? '1' : /SUD|DDS/i.test(f.name) ? '2' : '';
-      const r = prompt('¿A quién se le paga esta OP?\n1 = Farmaquen (30-64926649-9)\n2 = Droguería del Sud (30-53888062-7)\no escribí el CUIT del beneficiario', sug);
+      const r = prompt('Esta OP no tiene la columna "CUIT BENEFICIARIO". ¿A quién se le paga?\n1 = Farmaquen (30-64926649-9)\n2 = Droguería del Sud (30-53888062-7)\no escribí el CUIT', sug);
       if (r === null) return;
       const ben = r.trim() === '1' ? '30649266499' : r.trim() === '2' ? '30538880627' : digitos(r);
       if (ben.length !== 11) throw new Error('El CUIT del beneficiario tiene que tener 11 números');
-      out.forEach((o) => { if (!o.beneficiario_cuit) o.beneficiario_cuit = ben; });
+      out.forEach((o) => { o.beneficiario_cuit = ben; });
     }
-    if (datos.aut.length && !confirm(`Ya hay una OP cargada para el ${dd(fecha)} (${datos.aut.length} renglones). ¿Reemplazarla por la nueva?`)) return;
-    const del = await sb.from('echeq_aut').delete().eq('fecha_op', fecha); if (del.error) throw new Error(del.error.message);
+    const misma = datos.aut.filter((a) => a.op === f.name && !a.arch_id);
+    if (misma.length && !confirm(`Ya subiste "${f.name}" para el ${dd(fecha)}. ¿Reemplazar sus ${misma.length} renglones pendientes?`)) return;
+    if (misma.length) { const del = await sb.from('echeq_aut').delete().in('id', misma.map((a) => a.id)); if (del.error) throw new Error(del.error.message); }
     const ins = await sb.from('echeq_aut').insert(out); if (ins.error) throw new Error(ins.error.message);
-    T.aviso(`OP del ${dd(fecha)} cargada: ${out.length} renglones autorizados.`);
+    T.aviso(`OP "${f.name}" cargada: ${out.length} renglones autorizados.`);
   }
 
   // ---- 2) archivos ECHEQ de Ailin
@@ -96,8 +96,10 @@
       for (const a of datos.aut) { const n = normal(a.sociedad); const i = nom.lastIndexOf(' ' + n + ' '); if (n && i >= 0 && a.soc) cands.push([i, a.soc]); }
       if (!cands.length) for (const [n, sc] of Object.entries(NOMBRE)) { const i = nom.lastIndexOf(' ' + n + ' '); if (i >= 0) cands.push([i, sc]); }
       const soc = cands.length ? cands.sort((x, y) => y[0] - x[0])[0][1] : null;
-      if (!soc) { T.aviso(`${f.name}: no sé de qué sociedad es (el nombre tiene que ser ECHEQ_FARMAQUEN_SOCIEDAD_AAAAMMDD)`, true); continue; }
-      const viejos = datos.arch.filter((a) => a.soc === soc && ['subido', 'diferencias'].includes(a.estado)).map((a) => a.id);
+      if (!soc) { T.aviso(`${f.name}: no sé de qué sociedad es (el nombre tiene que decir la sociedad, ej. ECHEQ_FARMAQUEN_TERVIS_AAAAMMDD)`, true); continue; }
+      const ya = datos.arch.find((a) => a.archivo === f.name && !['subido'].includes(a.estado));
+      if (ya) { T.aviso(`${f.name}: ese archivo ya se mandó a Credicoop (${(BANCO[ya.estado] || [, ya.estado])[1]}); no se vuelve a subir`, true); continue; }
+      const viejos = datos.arch.filter((a) => a.archivo === f.name && a.estado === 'subido').map((a) => a.id);
       if (viejos.length) await sb.from('echeq_arch').delete().in('id', viejos);
       const ins = await sb.from('echeq_arch').insert({ fecha_op: fecha, soc, archivo: f.name, contenido: b64, filas });
       if (ins.error) throw new Error(ins.error.message);
@@ -106,78 +108,93 @@
     if (n) T.aviso(`${n} archivo(s) ECHEQ subidos para el ${dd(fecha)}.`);
   }
 
-  // ---- 3) cruce
+  // ---- 3) cruce. Cada archivo se compara contra los renglones autorizados de su sociedad que todavía no usó otro archivo.
+  // Los archivos ya mandados a Credicoop se comparan contra lo autorizado que quedó congelado cuando se mandaron.
+  function comparar(filas, aut) {
+    const probs = [], avisos = [], usados = new Set();
+    for (const r of filas) {
+      // 16/12 Carla: el número de cheque es indistinto; tiene que coincidir importe, fecha de pago y beneficiario
+      const igual = (x) => Math.abs(Number(x.importe) - r.importe) < 0.005 && x.fecha_pago === r.fecha_pago && (!digitos(x.beneficiario_cuit) || digitos(x.beneficiario_cuit) === r.benef_cuit);
+      const libre = (x, i) => !usados.has(i);
+      const a = aut.find((x, i) => libre(x, i) && igual(x) && x.nro === r.nro) || aut.find((x, i) => libre(x, i) && igual(x))
+        || aut.find((x, i) => libre(x, i) && Math.abs(Number(x.importe) - r.importe) < 0.005 && x.fecha_pago === r.fecha_pago);
+      if (!a) { probs.push(`cheque ${r.nro} por ${M(r.importe)} al ${dd(r.fecha_pago)} a ${r.benef}: no está autorizado`); continue; }
+      usados.add(aut.indexOf(a));
+      if (digitos(a.beneficiario_cuit) && r.benef_cuit !== digitos(a.beneficiario_cuit)) probs.push(`cheque ${r.nro}: beneficiario ${r.benef} (${r.benef_cuit}), autorizado ${a.beneficiario_cuit}`);
+      if (a.nro && a.nro !== r.nro) avisos.push(`cheque ${r.nro}: en la OP figura con el nro ${a.nro} (no importa)`);
+    }
+    return { probs, avisos, usados };
+  }
   function cruzar() {
-    const socs = [...new Set(datos.aut.map((a) => a.soc || a.sociedad).concat(datos.arch.map((a) => a.soc)))].sort();
-    return socs.map((s) => {
-      const aut = datos.aut.filter((a) => (a.soc || a.sociedad) === s);
-      const arch = datos.arch.filter((a) => a.soc === s).slice(-1)[0] || null; // el último archivo subido de esa sociedad
-      const filas = arch ? arch.filas || [] : [];
-      const probs = [], avisos = [], usados = new Set();
-      for (const r of filas) {
-        // 16/12 Carla: el número de cheque es indistinto (la app de Pagos puede asignarlo a otra fecha); lo que tiene que coincidir es importe, fecha de pago y beneficiario
-        const libre = (x, i) => !usados.has(i);
-        const igual = (x) => Math.abs(Number(x.importe) - r.importe) < 0.005 && x.fecha_pago === r.fecha_pago;
-        const a = aut.find((x, i) => libre(x, i) && igual(x) && x.nro === r.nro) || aut.find((x, i) => libre(x, i) && igual(x))
-          || aut.find((x, i) => libre(x, i) && x.nro && x.nro === r.nro);
-        if (!a) { probs.push(`cheque ${r.nro} por ${M(r.importe)} al ${dd(r.fecha_pago)}: no está autorizado`); continue; }
-        usados.add(aut.indexOf(a));
-        if (Math.abs(Number(a.importe) - r.importe) >= 0.005) probs.push(`cheque ${r.nro}: importe ${M(r.importe)}, autorizado ${M(a.importe)}`);
-        if (a.fecha_pago !== r.fecha_pago) probs.push(`cheque ${r.nro}: fecha ${dd(r.fecha_pago)}, autorizada ${dd(a.fecha_pago)}`);
-        if (a.nro && a.nro !== r.nro && igual(a)) avisos.push(`cheque ${r.nro}: en la OP figura con el nro ${a.nro} (no importa)`);
-        if (digitos(a.beneficiario_cuit) && r.benef_cuit !== digitos(a.beneficiario_cuit)) probs.push(`cheque ${r.nro}: beneficiario ${r.benef} (${r.benef_cuit})`);
+    const enviados = datos.arch.filter((a) => a.estado !== 'subido' && a.autorizado);
+    const pool = datos.aut.filter((a) => !a.arch_id);
+    const socs = [...new Set(pool.map((a) => a.soc || a.sociedad).concat(datos.arch.filter((a) => a.estado === 'subido' || !a.autorizado).map((a) => a.soc)))].sort();
+    const pend = [];
+    for (const s of socs) {
+      let libres = pool.filter((a) => (a.soc || a.sociedad) === s);
+      for (const arch of datos.arch.filter((a) => a.soc === s && (a.estado === 'subido' || !a.autorizado))) {
+        const filas = arch.filas || [], c = comparar(filas, libres);
+        const aut = libres.filter((x, i) => c.usados.has(i));
+        if (!libres.length) c.probs.unshift('no hay OP autorizada para esta sociedad');
+        else if (aut.length !== filas.length) { /* ya se anotaron los no autorizados */ }
+        const ok = !c.probs.length && aut.length === filas.length;
+        pend.push({ s, arch, filas, aut, probs: c.probs, avisos: c.avisos, ok, estado: ok ? ['ok', 'Coincide'] : !libres.length ? ['mal', 'Archivo SIN autorizar'] : ['mal', 'Con diferencias'] });
+        if (ok) libres = libres.filter((x, i) => !c.usados.has(i));
       }
-      aut.forEach((a, i) => { if (!usados.has(i) && arch) probs.push(`falta en el archivo: ${a.nro ? 'cheque ' + a.nro + ' ' : ''}${M(a.importe)} al ${dd(a.fecha_pago)}`); });
-      let estado;
-      if (!aut.length) estado = ['mal', 'Archivo SIN autorizar'];
-      else if (!arch) estado = ['amb', 'Falta el archivo'];
-      else if (probs.length) estado = ['mal', 'Con diferencias'];
-      else estado = ['ok', 'Coincide'];
-      return { s, aut, arch, filas, probs, avisos, estado, ok: estado[0] === 'ok' };
-    });
+      if (libres.length) pend.push({ s, arch: null, filas: [], aut: libres, probs: [], avisos: [], ok: false, estado: ['amb', 'Falta el archivo'] });
+    }
+    const env = enviados.map((arch) => { const aut = arch.autorizado || [], c = comparar(arch.filas || [], aut);
+      const ok = !c.probs.length && c.usados.size === (arch.filas || []).length && aut.length === (arch.filas || []).length;
+      return { s: arch.soc, arch, filas: arch.filas || [], aut, probs: c.probs, avisos: c.avisos, ok, estado: ok ? ['ok', 'Coincidía'] : ['mal', 'Con diferencias'] }; });
+    return { pend, env };
   }
 
   const BANCO = { subido: ['', 'En la app'], enviar: ['amb', 'Enviado al robot…'], cargando: ['amb', 'Cargando en Credicoop…'], cargado: ['ok', 'Cargado en Credicoop (falta firma)'],
     revisar: ['amb', 'Revisar en Credicoop'], error: ['mal', 'Error al cargar'], firmado: ['ok', '✓ Firmado y emitido'] };
+  const quien = (e) => ({ cmarchant: 'Carla', proveedorescyo: 'Valeria', proveedores: 'Ailin', lsilvestrini: 'Silvestrini' }[String(e || '').split('@')[0]] || String(e || '').split('@')[0]);
+  const hora = (t) => t ? new Date(t).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+  const listosDe = (cr) => cr.pend.filter((c) => c.ok && c.arch && c.arch.estado === 'subido').concat(cr.env.filter((c) => c.ok && ['revisar', 'error'].includes(c.arch.estado)));
+  const totF = (c) => c.filas.reduce((x, r) => x + r.importe, 0);
+  const celdaAut = (c) => c.aut.map((a) => `${a.nro ? esc(a.nro) + ' · ' : ''}<span class="num">${M(a.importe)}</span><small class="d">pago ${dd(a.fecha_pago)}${a.op ? ' · ' + esc(a.op) : ''}</small>`).join('<br>') || '—';
+  const celdaArch = (c) => (c.filas.map((r) => `${esc(r.nro)} · <span class="num">${M(r.importe)}</span><small class="d">pago ${dd(r.fecha_pago)} · ${esc(r.benef)}</small>`).join('<br>') || '—') + (c.arch ? `<small class="d">${esc(c.arch.archivo)} · ${esc(quien(c.arch.subido_por))}</small>` : '');
+  const celdaCtl = (c) => `<span class="${c.estado[0]}">${c.ok ? '✓' : '✗'} ${esc(c.estado[1])}</span>${c.probs.map((p) => `<small class="d mal">${esc(p)}</small>`).join('')}${c.avisos.map((p) => `<small class="d">${esc(p)}</small>`).join('')}`;
+  const celdaBco = (c) => c.arch ? `<span class="${(BANCO[c.arch.estado] || ['', c.arch.estado])[0]}">${esc((BANCO[c.arch.estado] || ['', c.arch.estado])[1])}</span>${c.arch.detalle && c.arch.estado !== 'subido' ? `<small class="d">${esc(c.arch.detalle)}</small>` : ''}` : '—';
 
   async function pintar() {
     const el = $('echeq'); if (!el) return;
     el.innerHTML = '<div class="mn-card"><div class="mn-l">ECHEQ a emitir</div><p>Cargando…</p></div>';
     try { await cargar(); } catch (e) { el.innerHTML = `<div class="mn-card"><div class="mn-l">ECHEQ a emitir</div><p class="mal">No se pudo leer: ${esc(e.message)}</p></div>`; return; }
-    const cr = cruzar(), listos = cr.filter((c) => c.ok && c.arch && ['subido', 'revisar', 'error'].includes(c.arch.estado));
-    const totA = datos.aut.reduce((s, a) => s + Number(a.importe || 0), 0), totF = cr.reduce((s, c) => s + c.filas.reduce((x, r) => x + r.importe, 0), 0);
-    // 16/12: panel para quien firma (Silvestrini): qué está pendiente de firma en Credicoop y que todo esté controlado
-    const aFirmar = cr.filter((c) => c.arch && c.arch.estado === 'cargado');
-    const quien = (e) => ({ cmarchant: 'Carla', proveedorescyo: 'Valeria', proveedores: 'Ailin' }[String(e || '').split('@')[0]] || String(e || '').split('@')[0]);
-    const hora = (t) => t ? new Date(t).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+    const cr = cruzar(), listos = listosDe(cr);
+    const totA = datos.aut.filter((a) => !a.arch_id).reduce((s, a) => s + Number(a.importe || 0), 0), totP = cr.pend.reduce((s, c) => s + totF(c), 0);
+    // panel para quien firma (Silvestrini)
+    const aFirmar = cr.env.filter((c) => c.arch.estado === 'cargado');
     const firma = aFirmar.length ? `<div class="mn-card" style="border:2px solid ${aFirmar.every((c) => c.ok) ? 'var(--pos)' : 'var(--neg)'}">
       <div class="mn-l">Pendiente de firma en Credicoop · ${dd(fecha)}</div>
       <div class="${aFirmar.every((c) => c.ok) ? 'ok' : 'mal'}" style="font-size:16px;margin:6px 0 2px">${aFirmar.every((c) => c.ok) ? '✓ Todo OK para firmar' : '✗ NO FIRMAR: hay diferencias'}</div>
       <div class="eq-wrap"><table class="eq-t"><thead><tr><th>Soc.</th><th>Cheques</th><th class="num">Total</th><th>Controles</th></tr></thead><tbody>
-      ${aFirmar.map((c) => { const tot = c.filas.reduce((x, r) => x + r.importe, 0), aut = c.aut[0] || {};
-        return `<tr><td><b>${esc(c.s)}</b></td><td>${c.filas.map((r) => `${esc(r.nro)} · ${M(r.importe)}<small class="d">pago ${dd(r.fecha_pago)} · ${esc(r.benef)}</small>`).join('')}</td><td class="num">${M(tot)}</td>
-          <td><span class="${c.aut.length ? 'ok' : 'mal'}">${c.aut.length ? '✓' : '✗'} Autorizado</span><small class="d">${c.aut.length ? 'por ' + esc(quien(aut.cargado_por)) + ' ' + esc(hora(aut.creado)) : 'sin OP'}</small>
+      ${aFirmar.map((c) => { const a0 = c.aut[0] || {};
+        return `<tr><td><b>${esc(c.s)}</b></td><td>${c.filas.map((r) => `${esc(r.nro)} · ${M(r.importe)}<small class="d">pago ${dd(r.fecha_pago)} · ${esc(r.benef)}</small>`).join('')}</td><td class="num">${M(totF(c))}</td>
+          <td><span class="${c.aut.length ? 'ok' : 'mal'}">${c.aut.length ? '✓' : '✗'} Autorizado</span><small class="d">${c.aut.length ? 'por ' + esc(quien(a0.cargado_por)) + ' ' + esc(hora(a0.creado)) : 'sin OP'}</small>
             <span class="${c.ok ? 'ok' : 'mal'}">${c.ok ? '✓' : '✗'} Coincide con la OP</span><small class="d">importe, fecha de pago y beneficiario</small>
             <span class="ok">✓ El banco importó lo mismo</span><small class="d">controlado por el robot antes de enviar a la firma ${esc(hora(c.arch.actualizado))}</small></td></tr>`; }).join('')}
       </tbody></table></div>
       <div class="eq-ops"><button class="btn sec" data-eq="estado">Ver si ya se firmó</button></div>
-      <div class="mn-src">Total a firmar: <b>$ ${M(aFirmar.reduce((s, c) => s + c.filas.reduce((x, r) => x + r.importe, 0), 0))}</b> en ${aFirmar.reduce((s, c) => s + c.filas.length, 0)} cheque(s). Se firma en Credicoop → Firmar operaciones.</div></div>` : '';
+      <div class="mn-src">Total a firmar: <b>$ ${M(aFirmar.reduce((s, c) => s + totF(c), 0))}</b> en ${aFirmar.reduce((s, c) => s + c.filas.length, 0)} cheque(s). Se firma en Credicoop → Firmar operaciones.</div></div>` : '';
+    const otros = cr.env.filter((c) => c.arch.estado !== 'cargado');
     el.innerHTML = firma + `<div class="mn-card"><div class="mn-l">ECHEQ a emitir en Credicoop</div>
       <div class="eq-ops"><label>Día de la OP <input type="date" id="eqFecha" value="${fecha}"></label>
         ${esAdmin ? '<button class="btn pri" data-eq="op">Subir OP (autorizado)</button>' : ''}
         <button class="btn sec" data-eq="arch">Subir archivos ECHEQ</button>
         <button class="btn pri" data-eq="enviar" ${listos.length ? '' : 'disabled'}>Cargar en Credicoop (${listos.length})</button></div>
-      <div class="mn-grid g3"><div><small>Autorizado</small><b class="num">${M(totA)}</b></div><div><small>En archivos</small><b class="num">${M(totF)}</b></div>
-        <div><small>Coinciden</small><b class="num ${cr.every((c) => c.ok) && cr.length ? 'ok' : 'mal'}">${cr.filter((c) => c.ok).length} de ${cr.length}</b></div></div>
+      <div class="mn-grid g3"><div><small>Autorizado pendiente</small><b class="num">${M(totA)}</b></div><div><small>En archivos pendientes</small><b class="num">${M(totP)}</b></div>
+        <div><small>Coinciden</small><b class="num ${cr.pend.every((c) => c.ok) && cr.pend.length ? 'ok' : 'mal'}">${cr.pend.filter((c) => c.ok).length} de ${cr.pend.length}</b></div></div>
       <div class="eq-wrap"><table class="eq-t"><thead><tr><th>Soc.</th><th>Autorizado (OP)</th><th>Archivo ECHEQ</th><th>Control</th><th>Banco</th></tr></thead><tbody>
-      ${cr.map((c) => `<tr><td><b>${esc(c.s)}</b></td>
-        <td>${c.aut.map((a) => `${a.nro ? esc(a.nro) + ' · ' : ''}<span class="num">${M(a.importe)}</span><small class="d">pago ${dd(a.fecha_pago)}</small>`).join('<br>') || '—'}</td>
-        <td>${c.filas.map((r) => `${esc(r.nro)} · <span class="num">${M(r.importe)}</span><small class="d">pago ${dd(r.fecha_pago)} · ${esc(r.benef)}</small>`).join('<br>') || '—'}${c.arch ? `<small class="d">${esc(c.arch.archivo)} · ${esc((c.arch.subido_por || '').split('@')[0])}</small>` : ''}</td>
-        <td><span class="${c.estado[0]}">${c.ok ? '✓' : '✗'} ${esc(c.estado[1])}</span>${c.probs.map((p) => `<small class="d mal">${esc(p)}</small>`).join('')}${c.avisos.map((p) => `<small class="d">${esc(p)}</small>`).join('')}</td>
-        <td>${c.arch ? `<span class="${(BANCO[c.arch.estado] || ['', c.arch.estado])[0]}">${esc((BANCO[c.arch.estado] || ['', c.arch.estado])[1])}</span>${c.arch.detalle && c.arch.estado !== 'subido' ? `<small class="d">${esc(c.arch.detalle)}</small>` : ''}` : '—'}</td></tr>`).join('') || '<tr><td colspan="5">Todavía no hay OP ni archivos para este día.</td></tr>'}
+      ${cr.pend.map((c) => `<tr><td><b>${esc(c.s)}</b></td><td>${celdaAut(c)}</td><td>${celdaArch(c)}</td><td>${celdaCtl(c)}</td><td>${celdaBco(c)}</td></tr>`).join('') || '<tr><td colspan="5">No hay nada pendiente para este día.</td></tr>'}
       </tbody></table></div>
-      <div class="mn-src">Solo se puede mandar a Credicoop lo que coincide en todo (importe, fecha de pago y beneficiario; el número de cheque no importa) con la OP autorizada. El robot lo carga SIN firmar; la firma se hace en el banco.${esAdmin ? '' : ' La OP solo la pueden subir Carla y Valeria.'}</div>
-      <input type="file" id="eqOP" accept=".xlsx,.xls" hidden><input type="file" id="eqArch" accept=".xls,.xlsx" multiple hidden></div>`;
+      <div class="mn-src">Solo se puede mandar a Credicoop lo que coincide en todo (importe, fecha de pago y beneficiario; el número de cheque no importa) con la OP autorizada. Lo que ya se mandó sale de esta lista.${esAdmin ? ' Podés subir varias OP en el mismo día (una por proveedor).' : ' La OP solo la pueden subir Carla y Valeria.'}</div>
+      <input type="file" id="eqOP" accept=".xlsx,.xls" hidden><input type="file" id="eqArch" accept=".xls,.xlsx" multiple hidden></div>
+      ${otros.length ? `<details class="mn-g" ${otros.some((c) => ['error', 'revisar', 'enviar', 'cargando'].includes(c.arch.estado)) ? 'open' : ''}><summary><span>Ya mandados a Credicoop <small>(${otros.length})</small></span><b class="num">${M(otros.reduce((s, c) => s + totF(c), 0))}</b></summary>
+        <div class="eq-wrap"><table class="eq-t"><tbody>${otros.map((c) => `<tr><td><b>${esc(c.s)}</b></td><td>${celdaArch(c)}</td><td>${celdaCtl(c)}</td><td>${celdaBco(c)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}`;
   }
 
   document.addEventListener('click', async (e) => {
@@ -187,12 +204,12 @@
     if (k === 'arch') $('eqArch').click();
     if (k === 'estado') { T.actualizar('ECHEQ'); return; }
     if (k === 'enviar') {
-      const listos = cruzar().filter((c) => c.ok && c.arch && ['subido', 'revisar', 'error'].includes(c.arch.estado));
+      const listos = listosDe(cruzar());
       if (!listos.length) return;
-      const tot = listos.reduce((s, c) => s + c.filas.reduce((x, r) => x + r.importe, 0), 0);
+      const tot = listos.reduce((s, c) => s + totF(c), 0);
       if (!confirm(`Se van a cargar en Credicoop ${listos.length} archivo(s) por $ ${M(tot)} (${listos.map((c) => c.s).join(', ')}), SIN firmar. ¿Seguir?`)) return;
       b.disabled = true;
-      const r = await sb.rpc('echeq_enviar', { p_ids: listos.map((c) => c.arch.id) });
+      const r = await sb.rpc('echeq_enviar2', { p: listos.map((c) => ({ arch: c.arch.id, aut: c.arch.autorizado ? [] : c.aut.map((a) => a.id) })) });
       if (r.error) { T.aviso('No se pudo: ' + r.error.message, true); b.disabled = false; return; }
       T.actualizar('ECHEQ'); pintar();
     }
