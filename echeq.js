@@ -52,7 +52,7 @@
     if (h < 0) throw new Error('No encuentro la columna "Sociedad" en la OP');
     const cab = filas[h].map((c) => String(c || '').trim().toUpperCase());
     const col = (re) => cab.findIndex((c) => re.test(c));
-    const iS = col(/^SOCIEDAD/), iC = col(/^CUIT$|^CUIT (SOC|EMIS)/), iI = col(/IMPORTE/), iF = col(/FECHA/), iN = col(/CHEQUE/), iB = col(/BENEF/);
+    const iS = col(/^SOCIEDAD/), iC = col(/^CUIT$|^CUIT (SOC|EMIS)/), iI = col(/IMPORTE/), iF = col(/FECHA/), iN = col(/CHEQUE/), iB = col(/CUIT.*(BENEF|PROVEED)|BENEF|PROVEED/);
     const out = [];
     for (const r of filas.slice(h + 1)) {
       if (!r[iS] || !num(r[iI])) continue;
@@ -61,8 +61,13 @@
         fecha_pago: fechaDe(r[iF]), nro: iN >= 0 && r[iN] ? digitos(r[iN]) : null, beneficiario_cuit: iB >= 0 && r[iB] ? digitos(r[iB]) : null }); // el beneficiario solo se controla si la OP lo trae
     }
     if (!out.length) throw new Error('La OP no tiene renglones con importe');
-    // si la OP no trae beneficiario, se pregunta una vez para toda la OP (OP_FQ = Farmaquen)
-    if (out.some((o) => !o.beneficiario_cuit)) {
+    // 16/12 Carla: el CUIT del beneficiario viene en el Excel (columna "CUIT BENEFICIARIO"), uno por renglón
+    if (iB >= 0) {
+      const malos = out.filter((o) => !o.beneficiario_cuit || o.beneficiario_cuit.length !== 11);
+      if (malos.length) throw new Error(`falta o está mal el CUIT del beneficiario en ${malos.length} renglón(es): ${malos.slice(0, 5).map((o) => o.sociedad + ' ' + M(o.importe)).join(', ')}`);
+    }
+    // si la OP no trae esa columna, se pregunta una vez para toda la OP
+    else if (out.some((o) => !o.beneficiario_cuit)) {
       const sug = /OP_FQ/i.test(f.name) ? '1' : /SUD|DDS/i.test(f.name) ? '2' : '';
       const r = prompt('¿A quién se le paga esta OP?\n1 = Farmaquen (30-64926649-9)\n2 = Droguería del Sud (30-53888062-7)\no escribí el CUIT del beneficiario', sug);
       if (r === null) return;
