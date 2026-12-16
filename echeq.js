@@ -150,7 +150,7 @@
   }
 
   const BANCO = { subido: ['', 'En la app'], enviar: ['amb', 'Enviado al robot…'], cargando: ['amb', 'Cargando en Credicoop…'], cargado: ['ok', 'Cargado en Credicoop (falta firma)'],
-    revisar: ['amb', 'Revisar en Credicoop'], error: ['mal', 'Error al cargar'], firmado: ['ok', '✓ Firmado y emitido'] };
+    revisar: ['amb', 'Revisar en Credicoop'], error: ['mal', 'Error al cargar'], firmado: ['ok', '✓ Firmado'], retenido: ['mal', '✗ RETENIDA en Credicoop'] };
   const quien = (e) => ({ cmarchant: 'Carla', proveedorescyo: 'Valeria', proveedores: 'Ailin', lsilvestrini: 'Silvestrini' }[String(e || '').split('@')[0]] || String(e || '').split('@')[0]);
   const hora = (t) => t ? new Date(t).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
   const listosDe = (cr) => cr.pend.filter((c) => c.ok && c.arch && c.arch.estado === 'subido').concat(cr.env.filter((c) => c.ok && ['revisar', 'error'].includes(c.arch.estado)));
@@ -193,7 +193,7 @@
       </tbody></table></div>
       <div class="mn-src">Solo se puede mandar a Credicoop lo que coincide en todo (importe, fecha de pago y beneficiario; el número de cheque no importa) con la OP autorizada. Lo que ya se mandó sale de esta lista.${esAdmin ? ' Podés subir varias OP en el mismo día (una por proveedor).' : ' La OP solo la pueden subir Carla y Valeria.'}</div>
       <input type="file" id="eqOP" accept=".xlsx,.xls" hidden><input type="file" id="eqArch" accept=".xls,.xlsx" multiple hidden></div>
-      ${otros.length ? `<details class="mn-g" ${otros.some((c) => ['error', 'revisar', 'enviar', 'cargando'].includes(c.arch.estado)) ? 'open' : ''}><summary><span>Ya mandados a Credicoop <small>(${otros.length})</small></span><b class="num">${M(otros.reduce((s, c) => s + totF(c), 0))}</b></summary>
+      ${otros.length ? `<details class="mn-g" ${otros.some((c) => ['error', 'revisar', 'enviar', 'cargando', 'retenido'].includes(c.arch.estado)) ? 'open' : ''}><summary><span>Ya mandados a Credicoop <small>(${otros.length})</small></span><b class="num">${M(otros.reduce((s, c) => s + totF(c), 0))}</b></summary>
         <div class="eq-wrap"><table class="eq-t"><tbody>${otros.map((c) => `<tr><td><b>${esc(c.s)}</b></td><td>${celdaArch(c)}</td><td>${celdaCtl(c)}</td><td>${celdaBco(c)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}`;
   }
 
