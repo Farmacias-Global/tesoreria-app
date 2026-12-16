@@ -61,6 +61,15 @@
         fecha_pago: fechaDe(r[iF]), nro: iN >= 0 && r[iN] ? digitos(r[iN]) : null, beneficiario_cuit: iB >= 0 && r[iB] ? digitos(r[iB]) : null }); // el beneficiario solo se controla si la OP lo trae
     }
     if (!out.length) throw new Error('La OP no tiene renglones con importe');
+    // si la OP no trae beneficiario, se pregunta una vez para toda la OP (OP_FQ = Farmaquen)
+    if (out.some((o) => !o.beneficiario_cuit)) {
+      const sug = /OP_FQ/i.test(f.name) ? '1' : /SUD|DDS/i.test(f.name) ? '2' : '';
+      const r = prompt('¿A quién se le paga esta OP?\n1 = Farmaquen (30-64926649-9)\n2 = Droguería del Sud (30-53888062-7)\no escribí el CUIT del beneficiario', sug);
+      if (r === null) return;
+      const ben = r.trim() === '1' ? '30649266499' : r.trim() === '2' ? '30538880627' : digitos(r);
+      if (ben.length !== 11) throw new Error('El CUIT del beneficiario tiene que tener 11 números');
+      out.forEach((o) => { if (!o.beneficiario_cuit) o.beneficiario_cuit = ben; });
+    }
     if (datos.aut.length && !confirm(`Ya hay una OP cargada para el ${dd(fecha)} (${datos.aut.length} renglones). ¿Reemplazarla por la nueva?`)) return;
     const del = await sb.from('echeq_aut').delete().eq('fecha_op', fecha); if (del.error) throw new Error(del.error.message);
     const ins = await sb.from('echeq_aut').insert(out); if (ins.error) throw new Error(ins.error.message);
@@ -99,14 +108,18 @@
       const aut = datos.aut.filter((a) => (a.soc || a.sociedad) === s);
       const arch = datos.arch.filter((a) => a.soc === s).slice(-1)[0] || null; // el último archivo subido de esa sociedad
       const filas = arch ? arch.filas || [] : [];
-      const probs = [], usados = new Set();
+      const probs = [], avisos = [], usados = new Set();
       for (const r of filas) {
-        const a = aut.find((x, i) => !usados.has(i) && x.nro && x.nro === r.nro) || aut.find((x, i) => !usados.has(i) && !x.nro && Math.abs(x.importe - r.importe) < 0.005 && x.fecha_pago === r.fecha_pago);
-        if (!a) { probs.push(`cheque ${r.nro} por ${M(r.importe)}: no está autorizado`); continue; }
+        // 16/12 Carla: el número de cheque es indistinto (la app de Pagos puede asignarlo a otra fecha); lo que tiene que coincidir es importe, fecha de pago y beneficiario
+        const libre = (x, i) => !usados.has(i);
+        const igual = (x) => Math.abs(Number(x.importe) - r.importe) < 0.005 && x.fecha_pago === r.fecha_pago;
+        const a = aut.find((x, i) => libre(x, i) && igual(x) && x.nro === r.nro) || aut.find((x, i) => libre(x, i) && igual(x))
+          || aut.find((x, i) => libre(x, i) && x.nro && x.nro === r.nro);
+        if (!a) { probs.push(`cheque ${r.nro} por ${M(r.importe)} al ${dd(r.fecha_pago)}: no está autorizado`); continue; }
         usados.add(aut.indexOf(a));
         if (Math.abs(Number(a.importe) - r.importe) >= 0.005) probs.push(`cheque ${r.nro}: importe ${M(r.importe)}, autorizado ${M(a.importe)}`);
         if (a.fecha_pago !== r.fecha_pago) probs.push(`cheque ${r.nro}: fecha ${dd(r.fecha_pago)}, autorizada ${dd(a.fecha_pago)}`);
-        if (a.nro && a.nro !== r.nro) probs.push(`cheque ${r.nro}: autorizado ${a.nro}`);
+        if (a.nro && a.nro !== r.nro && igual(a)) avisos.push(`cheque ${r.nro}: en la OP figura con el nro ${a.nro} (no importa)`);
         if (digitos(a.beneficiario_cuit) && r.benef_cuit !== digitos(a.beneficiario_cuit)) probs.push(`cheque ${r.nro}: beneficiario ${r.benef} (${r.benef_cuit})`);
       }
       aut.forEach((a, i) => { if (!usados.has(i) && arch) probs.push(`falta en el archivo: ${a.nro ? 'cheque ' + a.nro + ' ' : ''}${M(a.importe)} al ${dd(a.fecha_pago)}`); });
@@ -115,7 +128,7 @@
       else if (!arch) estado = ['amb', 'Falta el archivo'];
       else if (probs.length) estado = ['mal', 'Con diferencias'];
       else estado = ['ok', 'Coincide'];
-      return { s, aut, arch, filas, probs, estado, ok: estado[0] === 'ok' };
+      return { s, aut, arch, filas, probs, avisos, estado, ok: estado[0] === 'ok' };
     });
   }
 
@@ -139,10 +152,10 @@
       ${cr.map((c) => `<tr><td><b>${esc(c.s)}</b></td>
         <td>${c.aut.map((a) => `${a.nro ? esc(a.nro) + ' · ' : ''}<span class="num">${M(a.importe)}</span><small class="d">pago ${dd(a.fecha_pago)}</small>`).join('<br>') || '—'}</td>
         <td>${c.filas.map((r) => `${esc(r.nro)} · <span class="num">${M(r.importe)}</span><small class="d">pago ${dd(r.fecha_pago)} · ${esc(r.benef)}</small>`).join('<br>') || '—'}${c.arch ? `<small class="d">${esc(c.arch.archivo)} · ${esc((c.arch.subido_por || '').split('@')[0])}</small>` : ''}</td>
-        <td><span class="${c.estado[0]}">${c.ok ? '✓' : '✗'} ${esc(c.estado[1])}</span>${c.probs.map((p) => `<small class="d mal">${esc(p)}</small>`).join('')}</td>
+        <td><span class="${c.estado[0]}">${c.ok ? '✓' : '✗'} ${esc(c.estado[1])}</span>${c.probs.map((p) => `<small class="d mal">${esc(p)}</small>`).join('')}${c.avisos.map((p) => `<small class="d">${esc(p)}</small>`).join('')}</td>
         <td>${c.arch ? `<span class="${(BANCO[c.arch.estado] || ['', c.arch.estado])[0]}">${esc((BANCO[c.arch.estado] || ['', c.arch.estado])[1])}</span>${c.arch.detalle && c.arch.estado !== 'subido' ? `<small class="d">${esc(c.arch.detalle)}</small>` : ''}` : '—'}</td></tr>`).join('') || '<tr><td colspan="5">Todavía no hay OP ni archivos para este día.</td></tr>'}
       </tbody></table></div>
-      <div class="mn-src">Solo se puede mandar a Credicoop lo que coincide en todo (número, importe y fecha de pago; el beneficiario solo si la OP trae esa columna) con la OP autorizada. El robot lo carga SIN firmar; la firma se hace en el banco.${esAdmin ? '' : ' La OP solo la pueden subir Carla y Valeria.'}</div>
+      <div class="mn-src">Solo se puede mandar a Credicoop lo que coincide en todo (importe, fecha de pago y beneficiario; el número de cheque no importa) con la OP autorizada. El robot lo carga SIN firmar; la firma se hace en el banco.${esAdmin ? '' : ' La OP solo la pueden subir Carla y Valeria.'}</div>
       <input type="file" id="eqOP" accept=".xlsx,.xls" hidden><input type="file" id="eqArch" accept=".xls,.xlsx" multiple hidden></div>`;
   }
 
