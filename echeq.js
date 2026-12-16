@@ -147,7 +147,7 @@
     const hora = (t) => t ? new Date(t).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
     const firma = aFirmar.length ? `<div class="mn-card" style="border:2px solid ${aFirmar.every((c) => c.ok) ? 'var(--pos)' : 'var(--neg)'}">
       <div class="mn-l">Pendiente de firma en Credicoop · ${dd(fecha)}</div>
-      <div class="mn-big num ${aFirmar.every((c) => c.ok) ? 'ok' : 'mal'}">${aFirmar.every((c) => c.ok) ? '✓ Todo OK para firmar' : '✗ NO FIRMAR: hay diferencias'}</div>
+      <div class="${aFirmar.every((c) => c.ok) ? 'ok' : 'mal'}" style="font-size:16px;margin:6px 0 2px">${aFirmar.every((c) => c.ok) ? '✓ Todo OK para firmar' : '✗ NO FIRMAR: hay diferencias'}</div>
       <div class="eq-wrap"><table class="eq-t"><thead><tr><th>Soc.</th><th>Cheques</th><th class="num">Total</th><th>Controles</th></tr></thead><tbody>
       ${aFirmar.map((c) => { const tot = c.filas.reduce((x, r) => x + r.importe, 0), aut = c.aut[0] || {};
         return `<tr><td><b>${esc(c.s)}</b></td><td>${c.filas.map((r) => `${esc(r.nro)} · ${M(r.importe)}<small class="d">pago ${dd(r.fecha_pago)} · ${esc(r.benef)}</small>`).join('')}</td><td class="num">${M(tot)}</td>
