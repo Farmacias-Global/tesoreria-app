@@ -141,7 +141,22 @@
     try { await cargar(); } catch (e) { el.innerHTML = `<div class="mn-card"><div class="mn-l">ECHEQ a emitir</div><p class="mal">No se pudo leer: ${esc(e.message)}</p></div>`; return; }
     const cr = cruzar(), listos = cr.filter((c) => c.ok && c.arch && ['subido', 'revisar', 'error'].includes(c.arch.estado));
     const totA = datos.aut.reduce((s, a) => s + Number(a.importe || 0), 0), totF = cr.reduce((s, c) => s + c.filas.reduce((x, r) => x + r.importe, 0), 0);
-    el.innerHTML = `<div class="mn-card"><div class="mn-l">ECHEQ a emitir en Credicoop</div>
+    // 16/12: panel para quien firma (Silvestrini): qué está pendiente de firma en Credicoop y que todo esté controlado
+    const aFirmar = cr.filter((c) => c.arch && c.arch.estado === 'cargado');
+    const quien = (e) => ({ cmarchant: 'Carla', proveedorescyo: 'Valeria', proveedores: 'Ailin' }[String(e || '').split('@')[0]] || String(e || '').split('@')[0]);
+    const hora = (t) => t ? new Date(t).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+    const firma = aFirmar.length ? `<div class="mn-card" style="border:2px solid ${aFirmar.every((c) => c.ok) ? 'var(--pos)' : 'var(--neg)'}">
+      <div class="mn-l">Pendiente de firma en Credicoop · ${dd(fecha)}</div>
+      <div class="mn-big num ${aFirmar.every((c) => c.ok) ? 'ok' : 'mal'}">${aFirmar.every((c) => c.ok) ? '✓ Todo OK para firmar' : '✗ NO FIRMAR: hay diferencias'}</div>
+      <div class="eq-wrap"><table class="eq-t"><thead><tr><th>Soc.</th><th>Cheques</th><th class="num">Total</th><th>Controles</th></tr></thead><tbody>
+      ${aFirmar.map((c) => { const tot = c.filas.reduce((x, r) => x + r.importe, 0), aut = c.aut[0] || {};
+        return `<tr><td><b>${esc(c.s)}</b></td><td>${c.filas.map((r) => `${esc(r.nro)} · ${M(r.importe)}<small class="d">pago ${dd(r.fecha_pago)} · ${esc(r.benef)}</small>`).join('')}</td><td class="num">${M(tot)}</td>
+          <td><span class="${c.aut.length ? 'ok' : 'mal'}">${c.aut.length ? '✓' : '✗'} Autorizado</span><small class="d">${c.aut.length ? 'por ' + esc(quien(aut.cargado_por)) + ' ' + esc(hora(aut.creado)) : 'sin OP'}</small>
+            <span class="${c.ok ? 'ok' : 'mal'}">${c.ok ? '✓' : '✗'} Coincide con la OP</span><small class="d">importe, fecha de pago y beneficiario</small>
+            <span class="ok">✓ El banco importó lo mismo</span><small class="d">controlado por el robot antes de enviar a la firma ${esc(hora(c.arch.actualizado))}</small></td></tr>`; }).join('')}
+      </tbody></table></div>
+      <div class="mn-src">Total a firmar: <b>$ ${M(aFirmar.reduce((s, c) => s + c.filas.reduce((x, r) => x + r.importe, 0), 0))}</b> en ${aFirmar.reduce((s, c) => s + c.filas.length, 0)} cheque(s). Se firma en Credicoop → Firmar operaciones.</div></div>` : '';
+    el.innerHTML = firma + `<div class="mn-card"><div class="mn-l">ECHEQ a emitir en Credicoop</div>
       <div class="eq-ops"><label>Día de la OP <input type="date" id="eqFecha" value="${fecha}"></label>
         ${esAdmin ? '<button class="btn pri" data-eq="op">Subir OP (autorizado)</button>' : ''}
         <button class="btn sec" data-eq="arch">Subir archivos ECHEQ</button>
@@ -185,7 +200,13 @@
     }
   });
 
-  T.pintarEcheq = pintar;
+  // aviso en la pestaña: cuántos ECHEQ están pendientes de firma
+  async function marca() {
+    const r = await sb.from('echeq_arch').select('id', { count: 'exact', head: true }).eq('estado', 'cargado').gte('fecha_op', T.isoDia(new Date(Date.now() - 7 * 864e5)));
+    const b = document.querySelector('[data-vista=echeq]'); if (b) b.textContent = r.count ? `ECHEQ · ${r.count} a firmar` : 'ECHEQ';
+  }
+  marca().catch(() => {}); setInterval(() => marca().catch(() => {}), 120000);
+  T.pintarEcheq = async () => { await pintar(); marca().catch(() => {}); };
   const prev = T.alTerminar;
-  T.alTerminar = (bs) => { if (prev) prev(bs); if (bs.includes('echeq') && !$('echeq').hidden) pintar(); };
+  T.alTerminar = (bs) => { if (prev) prev(bs); if (bs.includes('echeq')) { marca().catch(() => {}); if (!$('echeq').hidden) pintar(); } };
 })();
