@@ -272,7 +272,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 <script>
 {
 // versión: si en el servidor hay una más nueva, la app se recarga sola (el celu a veces guarda la vieja)
-const VERSION = '2026-12-16-1815';
+const VERSION = '2026-12-16-1845';
 const revisarVersion = () => fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.ok ? r.text() : '').then((v) => { v = v.trim();
   if (/access_token|error_description/.test(location.hash)) return; // volviendo del mail de confirmación: no recargar (se perdería el ingreso)
   if (v && v !== VERSION && sessionStorage.getItem('recargado') !== v) { sessionStorage.setItem('recargado', v); location.replace(location.pathname + '?v=' + v + location.hash); } }).catch(() => {});
@@ -284,8 +284,8 @@ const URL_SB = 'https://sdytnmpzinbpfekfwckf.supabase.co';
 const KEY_SB = 'sb_publishable_U4uTnuTkFzsq6MbeNRa0TA_YWh_5dhH'; // clave pública: los permisos los controla la base (solo usuarios habilitados)
 const sb = supabase.createClient(URL_SB, KEY_SB);
 const ORDEN = ['BPN', 'Credicoop', 'Nacion', 'Galicia', 'Santander', 'Macro', 'Hipotecario', 'Chubut'];
-const NOMBRE = { Nacion: 'Nación', ARCA: 'ARCA (Cuentas Tributarias)', 'Mis Facilidades': 'ARCA (Mis Facilidades)', ECHEQ: 'ECHEQ Credicoop' };
-const CLAVE_ROBOT = { ECHEQ: 'echeq', ARCA: 'arca', 'Mis Facilidades': 'arca_mf', 'Mercado Pago': 'mercadopago', BPN: 'bpn', Credicoop: 'credicoop', Nacion: 'nacion', Galicia: 'galicia', Macro: 'macro', Hipotecario: 'hipotecario', Chubut: 'chubut', Santander: 'santander' };
+const NOMBRE = { Nacion: 'Nación', ARCA: 'ARCA (Cuentas Tributarias)', 'Mis Facilidades': 'ARCA (Mis Facilidades)', ECHEQ: 'ECHEQ Credicoop', 'ECHEQ firma': 'ECHEQ (ver firma)' };
+const CLAVE_ROBOT = { ECHEQ: 'echeq', 'ECHEQ firma': 'echeq_firma', ARCA: 'arca', 'Mis Facilidades': 'arca_mf', 'Mercado Pago': 'mercadopago', BPN: 'bpn', Credicoop: 'credicoop', Nacion: 'nacion', Galicia: 'galicia', Macro: 'macro', Hipotecario: 'hipotecario', Chubut: 'chubut', Santander: 'santander' };
 const POR_CUENTA = new Set(['BPN', 'Credicoop', 'Macro', 'Hipotecario', 'Chubut', 'Santander']);
 // categorías del tablero (Informe Diario)
 const TIPOS = ['Tarjeta de credito', 'Obras sociales', 'Mercado pago', 'Efectivo', 'Cuentas corrientes', 'Financiacion', 'Transferencias entre cuentas',

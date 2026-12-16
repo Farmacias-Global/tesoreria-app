@@ -202,7 +202,7 @@
     const k = b.dataset.eq;
     if (k === 'op') $('eqOP').click();
     if (k === 'arch') $('eqArch').click();
-    if (k === 'estado') { T.actualizar('ECHEQ'); return; }
+    if (k === 'estado') { T.actualizar('ECHEQ firma'); return; }
     if (k === 'enviar') {
       const listos = listosDe(cruzar());
       if (!listos.length) return;
@@ -232,5 +232,5 @@
   marca().catch(() => {}); setInterval(() => marca().catch(() => {}), 120000);
   T.pintarEcheq = async () => { await pintar(); marca().catch(() => {}); };
   const prev = T.alTerminar;
-  T.alTerminar = (bs) => { if (prev) prev(bs); if (bs.includes('echeq')) { marca().catch(() => {}); if (!$('echeq').hidden) pintar(); } };
+  T.alTerminar = (bs) => { if (prev) prev(bs); if (bs.includes('echeq') || bs.includes('echeq_firma')) { marca().catch(() => {}); if (!$('echeq').hidden) pintar(); } };
 })();
