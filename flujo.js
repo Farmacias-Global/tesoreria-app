@@ -568,7 +568,7 @@
         <input type="date" class="fl-f" data-arca-f="${esc(r.clave)}" value="${(e && e.fecha) || (r.vto && r.vto >= h ? r.vto : h)}" ${inc ? '' : 'disabled'} aria-label="Fecha en el flujo"></div>`; };
     const ult = A.res.map((r) => r.leido).sort().pop() || '';
     let html = `<div class="mn"><div class="mn-q">Impuestos · ARCA</div><h2 class="mn-dia">Deuda por sociedad</h2>
-      <div class="fl-ops"><button class="btn pri" data-fl="arcaAct">Actualizar ARCA</button><button class="btn sec" data-fl="arcaXls">Descargar Excel</button>
+      <div class="fl-ops"><button class="btn pri" data-fl="arcaAct">Actualizar CTAS TR</button><button class="btn pri" data-fl="arcaMf">Actualizar MIS FAC</button><button class="btn sec" data-fl="arcaXls">Descargar Excel</button>
         <span class="fl-meta">Última lectura ${esc(ult.slice(8, 10) + '/' + ult.slice(5, 7) + ' ' + ult.slice(11, 16))} · tarda unos 15 minutos</span></div>
       <div class="mn-card"><div class="mn-l">Deuda total en ARCA · millones $</div><div class="mn-big num neg">${M(-tot(A.rows))}<small>M</small></div>
         <div class="mn-grid g3"><div><small>Vencido</small><b class="num neg">${M(-tot(vencidos))}</b></div><div><small>Por vencer</small><b class="num neg">${M(-tot(porv))}</b></div><div><small>Saldos a favor</small><b class="num pos">${M(fav)}</b></div></div>
@@ -653,6 +653,7 @@
     const t = e.target.closest('[data-fl]'); if (!t) return;
     const [k, v] = t.dataset.fl.split(/:(.*)/s);
     if (k === 'arcaAct') { T.actualizar('ARCA'); return; }
+    if (k === 'arcaMf') { T.actualizar('Mis Facilidades'); return; }
     if (k === 'arcaXls') { if (F && F.arca) excelArca(); return; }
     if (k === 'subir') $('fCash').click();
     else if (k === 'venta') { let i = $('fVenta'); if (!i) { i = document.createElement('input'); i.type = 'file'; i.id = 'fVenta'; i.accept = '.xlsx,.xls,.xlsm'; i.hidden = true; document.body.appendChild(i); } i.click(); }
@@ -692,6 +693,6 @@
     tq = setTimeout(() => { vista.filtro = v; pintar(); const q = document.querySelector('.fl-q'); if (q) { q.focus(); q.setSelectionRange(v.length, v.length); } }, 300);
   });
   T.flujoCerrado = () => { $('hoja').querySelector('.panel').classList.remove('ancho'); };
-  T.alTerminar = (bs) => { if (bs.includes('arca') || bs.includes('credicoop') || bs.includes('macro')) { F = null; refrescar(); } };
+  T.alTerminar = (bs) => { if (bs.includes('arca') || bs.includes('arca_mf') || bs.includes('credicoop') || bs.includes('macro')) { F = null; refrescar(); } };
   T.abrirFlujo = abrir; T.pintarManana = pintarManana; T.pintarImpuestos = pintarImpuestos;
 })();
