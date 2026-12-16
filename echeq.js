@@ -52,13 +52,13 @@
     if (h < 0) throw new Error('No encuentro la columna "Sociedad" en la OP');
     const cab = filas[h].map((c) => String(c || '').trim().toUpperCase());
     const col = (re) => cab.findIndex((c) => re.test(c));
-    const iS = col(/^SOCIEDAD/), iC = col(/^CUIT/), iI = col(/IMPORTE/), iF = col(/FECHA/), iN = col(/CHEQUE/);
+    const iS = col(/^SOCIEDAD/), iC = col(/^CUIT$|^CUIT (SOC|EMIS)/), iI = col(/IMPORTE/), iF = col(/FECHA/), iN = col(/CHEQUE/), iB = col(/BENEF/);
     const out = [];
     for (const r of filas.slice(h + 1)) {
       if (!r[iS] || !num(r[iI])) continue;
       const cuit = digitos(r[iC]);
       out.push({ fecha_op: fecha, soc: SOC[cuit] || NOMBRE[normal(r[iS])] || null, sociedad: String(r[iS]).trim(), cuit, importe: Math.round(num(r[iI]) * 100) / 100,
-        fecha_pago: fechaDe(r[iF]), nro: iN >= 0 && r[iN] ? digitos(r[iN]) : null });
+        fecha_pago: fechaDe(r[iF]), nro: iN >= 0 && r[iN] ? digitos(r[iN]) : null, beneficiario_cuit: iB >= 0 && r[iB] ? digitos(r[iB]) : null }); // el beneficiario solo se controla si la OP lo trae
     }
     if (!out.length) throw new Error('La OP no tiene renglones con importe');
     if (datos.aut.length && !confirm(`Ya hay una OP cargada para el ${dd(fecha)} (${datos.aut.length} renglones). ¿Reemplazarla por la nueva?`)) return;
@@ -76,10 +76,12 @@
         .map((r) => ({ nro: digitos(r.numEcheq), benef: String(r.beneficiario || '').trim(), benef_cuit: digitos(r.nroCuiCdi), importe: Math.round(num(r.importe) * 100) / 100,
           fecha_pago: fechaDe(r.fechaPago), tipo: r.tipoCheque, concepto: r.concepto }));
       if (!filas.length) { T.aviso(`${f.name}: no tiene cheques (¿es el archivo del banco?)`, true); continue; }
-      const m = f.name.toUpperCase().match(/ECHEQ_[A-Z]+_(.+?)_\d{8}/);
-      const nom = m ? normal(m[1].replace(/_/g, ' ')) : '';
-      const porOP = datos.aut.find((a) => normal(a.sociedad) === nom || normal(a.sociedad).startsWith(nom));
-      const soc = (porOP && porOP.soc) || NOMBRE[nom] || null;
+      // la sociedad que emite sale del nombre del archivo (ECHEQ_FARMAQUEN_TERVIS_..., ECHEQ DEL SUD APTEEK ...): la que aparece último
+      const nom = ' ' + normal(f.name.replace(/\.[^.]+$/, '').replace(/[_\-]/g, ' ')) + ' ';
+      const cands = [];
+      for (const a of datos.aut) { const n = normal(a.sociedad); const i = nom.lastIndexOf(' ' + n + ' '); if (n && i >= 0 && a.soc) cands.push([i, a.soc]); }
+      if (!cands.length) for (const [n, sc] of Object.entries(NOMBRE)) { const i = nom.lastIndexOf(' ' + n + ' '); if (i >= 0) cands.push([i, sc]); }
+      const soc = cands.length ? cands.sort((x, y) => y[0] - x[0])[0][1] : null;
       if (!soc) { T.aviso(`${f.name}: no sé de qué sociedad es (el nombre tiene que ser ECHEQ_FARMAQUEN_SOCIEDAD_AAAAMMDD)`, true); continue; }
       const viejos = datos.arch.filter((a) => a.soc === soc && ['subido', 'diferencias'].includes(a.estado)).map((a) => a.id);
       if (viejos.length) await sb.from('echeq_arch').delete().in('id', viejos);
@@ -140,7 +142,7 @@
         <td><span class="${c.estado[0]}">${c.ok ? '✓' : '✗'} ${esc(c.estado[1])}</span>${c.probs.map((p) => `<small class="d mal">${esc(p)}</small>`).join('')}</td>
         <td>${c.arch ? `<span class="${(BANCO[c.arch.estado] || ['', c.arch.estado])[0]}">${esc((BANCO[c.arch.estado] || ['', c.arch.estado])[1])}</span>${c.arch.detalle && c.arch.estado !== 'subido' ? `<small class="d">${esc(c.arch.detalle)}</small>` : ''}` : '—'}</td></tr>`).join('') || '<tr><td colspan="5">Todavía no hay OP ni archivos para este día.</td></tr>'}
       </tbody></table></div>
-      <div class="mn-src">Solo se puede mandar a Credicoop lo que coincide en todo (número, importe, fecha de pago y beneficiario) con la OP autorizada. El robot lo carga SIN firmar; la firma se hace en el banco.${esAdmin ? '' : ' La OP solo la pueden subir Carla y Valeria.'}</div>
+      <div class="mn-src">Solo se puede mandar a Credicoop lo que coincide en todo (número, importe y fecha de pago; el beneficiario solo si la OP trae esa columna) con la OP autorizada. El robot lo carga SIN firmar; la firma se hace en el banco.${esAdmin ? '' : ' La OP solo la pueden subir Carla y Valeria.'}</div>
       <input type="file" id="eqOP" accept=".xlsx,.xls" hidden><input type="file" id="eqArch" accept=".xls,.xlsx" multiple hidden></div>`;
   }
 
