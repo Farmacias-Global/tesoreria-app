@@ -54,12 +54,18 @@
   const CUIT_SOC = Object.fromEntries(Object.entries(SOC).map(([c, s]) => [s, c]));
   const diaPestana = (n) => { const d = String(n).replace(/\D/g, ''); if (d.length < 7 || d.length > 8) return null; const y = d.slice(-4), m = d.slice(-6, -4), x = d.slice(0, -6).padStart(2, '0'); return `${y}-${m}-${x}`; };
   function opVentaCheques(f, wb) {
+    const esCab = (r) => String(r[0] || '').trim().toUpperCase() === 'DE' && String(r[1] || '').trim().toUpperCase() === 'A';
     const tabs = wb.SheetNames.filter((n) => diaPestana(n));
-    if (tabs.length < 3) return null; // no es el libro de Venta de cheques
-    const tab = tabs.find((n) => diaPestana(n) === fecha);
-    if (!tab) throw new Error(`no hay pestaña del ${dd(fecha)} (busco "${fecha.slice(8)}${fecha.slice(5, 7)}${fecha.slice(0, 4)}"). Elegí arriba el día de la pestaña.`);
+    let tab;
+    if (tabs.length >= 3) { // libro de Venta de cheques: la pestaña del día elegido arriba
+      tab = tabs.find((n) => diaPestana(n) === fecha);
+      if (!tab) throw new Error(`no hay pestaña del ${dd(fecha)} (busco "${fecha.slice(8)}${fecha.slice(5, 7)}${fecha.slice(0, 4)}"). Elegí arriba el día de la pestaña.`);
+    } else { // 17/12 Carla: también un archivo suelto (ej. pagos_17122026.xlsx) con una hoja DE | A | IMPORTE
+      tab = wb.SheetNames.find((n) => XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: null }).slice(0, 15).some(esCab));
+      if (!tab) return null; // no es formato DE | A
+    }
     const filas = XLSX.utils.sheet_to_json(wb.Sheets[tab], { header: 1, raw: true, defval: null });
-    const h = filas.findIndex((r) => String(r[0] || '').trim().toUpperCase() === 'DE' && String(r[1] || '').trim().toUpperCase() === 'A');
+    const h = filas.findIndex(esCab);
     if (h < 0) throw new Error(`en la pestaña ${tab} no encuentro el encabezado DE | A | IMPORTE`);
     const cab = filas[h].map((c) => String(c || '').trim().toUpperCase());
     const col = (re) => cab.findIndex((c) => re.test(c));
