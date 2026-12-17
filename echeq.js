@@ -124,9 +124,13 @@
     let n = 0;
     for (const f of files) {
       const { wb, b64 } = await leerLibro(f);
-      const filas = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { raw: true, defval: '' }).filter((r) => r.numEcheq || r.importe)
-        .map((r) => ({ nro: digitos(r.numEcheq), benef: String(r.beneficiario || '').trim(), benef_cuit: digitos(r.nroCuiCdi), importe: Math.round(num(r.importe) * 100) / 100,
-          fecha_pago: fechaDe(r.fechaPago), tipo: r.tipoCheque, concepto: r.concepto }));
+      // 17/12: se lee por posición (las 12 columnas del formato de importación de Credicoop), así sirve con encabezados
+      // "numEcheq, beneficiario..." o "numero de echeq, Beneficiario...": nro | beneficiario | tipo | CUIT | importe | fecha pago | concepto | motivo | tipo ch
+      const crudo = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' });
+      const ini = crudo.findIndex((r) => /echeq/i.test(String(r[0] || ''))) + 1;
+      const filas = crudo.slice(ini).filter((r) => r[0] || num(r[4]))
+        .map((r) => ({ nro: digitos(r[0]), benef: String(r[1] || '').trim(), benef_cuit: digitos(r[3]), importe: Math.round(num(r[4]) * 100) / 100,
+          fecha_pago: fechaDe(r[5]), tipo: r[8], concepto: r[6] }));
       if (!filas.length) { T.aviso(`${f.name}: no tiene cheques (¿es el archivo del banco?)`, true); continue; }
       // la sociedad que emite sale del nombre del archivo (ECHEQ_FARMAQUEN_TERVIS_..., ECHEQ DEL SUD APTEEK ...): la que aparece último
       const nom = ' ' + normal(f.name.replace(/\.[^.]+$/, '').replace(/[_\-]/g, ' ')) + ' ';
