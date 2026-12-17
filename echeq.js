@@ -10,6 +10,8 @@
     30719477417: 'LJ', 30719477506: 'PS', 33719477459: 'HB', 30718787382: 'SE' };
   const NOMBRE = { MARTOGLIO: 'MT', ROSTER: 'RT', 'GLOBAL BUSINESS': 'GB', APTEEK: 'AP', FARMAQUEN: 'FQ', CRAM: 'CR', TECFIELD: 'TF', 'DON BOSCO': 'DB',
     'REMEDY HOUSE': 'RH', 'BEAUTY PHARMA': 'BP', OSASUN: 'OS', HEILSA: 'HS', TERVIS: 'TR', 'PILL BOX': 'PB', LIJEK: 'LJ', 'PHARMA SOLUTION': 'PS', 'HEALTHY BOX': 'HB', SENA: 'SE' };
+  // 17/12 Carla: en el nombre del archivo los nombres compuestos van con una sola palabra (BEAUTY, PILL, GLOBAL...) o con la sigla
+  const ALIAS_ARCH = { ...NOMBRE, BEAUTY: 'BP', PILL: 'PB', PILLBOX: 'PB', GLOBAL: 'GB', REMEDY: 'RH', BOSCO: 'DB', HEALTHY: 'HB', SOLUTION: 'PS', ...Object.fromEntries(Object.values(NOMBRE).map((c) => [c, c])) };
   const hoy = () => T.isoDia(new Date());
   let fecha = hoy(), datos = { aut: [], arch: [] }, esAdmin = false;
   const css = document.createElement('style');
@@ -136,7 +138,7 @@
       const nom = ' ' + normal(f.name.replace(/\.[^.]+$/, '').replace(/[_\-]/g, ' ')) + ' ';
       const cands = [];
       for (const a of datos.aut) { const n = normal(a.sociedad); const i = nom.lastIndexOf(' ' + n + ' '); if (n && i >= 0 && a.soc) cands.push([i, a.soc]); }
-      if (!cands.length) for (const [n, sc] of Object.entries(NOMBRE)) { const i = nom.lastIndexOf(' ' + n + ' '); if (i >= 0) cands.push([i, sc]); }
+      for (const [n, sc] of Object.entries(ALIAS_ARCH)) { const i = nom.lastIndexOf(' ' + n + ' '); if (i >= 0) cands.push([i, sc]); }
       const soc = cands.length ? cands.sort((x, y) => y[0] - x[0])[0][1] : null;
       if (!soc) { T.aviso(`${f.name}: no sé de qué sociedad es (el nombre tiene que decir la sociedad, ej. ECHEQ_FARMAQUEN_TERVIS_AAAAMMDD)`, true); continue; }
       const ya = datos.arch.find((a) => a.archivo === f.name && !['subido'].includes(a.estado));
