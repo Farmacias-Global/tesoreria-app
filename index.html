@@ -280,7 +280,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 <script>
 {
 // versión: si en el servidor hay una más nueva, la app se recarga sola (el celu a veces guarda la vieja)
-const VERSION = '2026-12-17-1545';
+const VERSION = '2026-12-17-1555';
 const revisarVersion = () => fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.ok ? r.text() : '').then((v) => { v = v.trim();
   if (/access_token|error_description/.test(location.hash)) return; // volviendo del mail de confirmación: no recargar (se perdería el ingreso)
   if (v && v !== VERSION && sessionStorage.getItem('recargado') !== v) { sessionStorage.setItem('recargado', v); location.replace(location.pathname + '?v=' + v + location.hash); } }).catch(() => {});
@@ -434,7 +434,7 @@ function pintarDisp(bancos) {
     return `<section class="banco ${abiertos.has(b) ? 'abierto' : ''}" data-b="${esc(b)}">
       <button class="bhead" data-abrir="${esc(b)}"><span class="n">${esc(NOMBRE[b] || b)}<span class="t">acuerdos $ ${millones(d.acuerdo)}</span></span>
         <span class="s num ${d.total < 0 ? 'neg' : ''}">$ ${millones(d.total)}</span><span class="chev">›</span></button>
-      <div class="cuentas">${d.filas.map((f) => { const k = b + '|' + f.s; return `<div class="dsoc ${tildadas.has(k) ? 'tild' : ''}">
+      <div class="cuentas"><div class="bact"><button class="lnk" data-act="${esc(b)}">Actualizar ${esc(NOMBRE[b] || b)}</button></div>${d.filas.map((f) => { const k = b + '|' + f.s; return `<div class="dsoc ${tildadas.has(k) ? 'tild' : ''}">
           <div class="soc"><label><input type="checkbox" class="sel" data-sel="${esc(k)}" ${tildadas.has(k) ? 'checked' : ''} aria-label="Sumar ${esc(f.s)}">${esc(f.s)}</label></div>
           <div class="det">saldo <span class="num ${f.saldo < 0 ? 'neg' : ''}">${millones(f.saldo)}</span> · acuerdo <span class="num">${millones(f.ac)}</span>${f.esp ? `<br><span class="esp">incluye especial ${millones(f.esp)} hasta ${fmtEsp(f.hasta)}</span>` : ''}${Math.abs(f.dif) >= 1 ? `<br><span class="esp">el banco retiene ${millones(-f.dif)} (dato del banco)</span>` : ''}</div>
           <div class="sal num ${f.disp < 0 ? 'neg' : ''}">$ ${$$(f.disp, 0)}</div></div>`; }).join('')}
