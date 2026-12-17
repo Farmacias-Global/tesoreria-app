@@ -204,6 +204,26 @@
   const celdaCtl = (c) => `<span class="${c.estado[0]}">${c.ok ? '✓' : '✗'} ${esc(c.estado[1])}</span>${c.probs.map((p) => `<small class="d mal">${esc(p)}</small>`).join('')}${c.avisos.map((p) => `<small class="d">${esc(p)}</small>`).join('')}`;
   const celdaBco = (c) => c.arch ? `<span class="${(BANCO[c.arch.estado] || ['', c.arch.estado])[0]}">${esc((BANCO[c.arch.estado] || ['', c.arch.estado])[1])}</span>${c.arch.detalle && c.arch.estado !== 'subido' ? `<small class="d">${esc(c.arch.detalle)}</small>` : ''}` : '—';
 
+  // 17/12 Carla: para Silvestrini, a qué razones sociales tiene que entrar en Credicoop y un cuadrito resumen
+  const nombreSoc = (sc) => (NOM_SOC[sc] || sc).toLowerCase().replace(/\b\w/g, (l) => l.toUpperCase());
+  function resumenFirma(lista) {
+    const por = {};
+    for (const c of lista) {
+      const r = por[c.s] || (por[c.s] = { n: 0, tot: 0, adh: new Set(), ok: true });
+      r.n += c.filas.length; r.tot += totF(c); r.ok = r.ok && c.ok;
+      const m = String(c.arch.detalle || '').match(/adherente\s+(\d+)/i); if (m) r.adh.add(m[1]);
+    }
+    const socs = Object.keys(por).sort((a, b) => nombreSoc(a).localeCompare(nombreSoc(b)));
+    const todo = lista.every((c) => c.ok);
+    return `<p style="margin:8px 0 4px">${todo ? 'Tenés que entrar en Credicoop a' : 'Revisar antes de firmar. Razones sociales con operaciones'}
+      ${socs.length === 1 ? 'esta razón social' : `estas ${socs.length} razones sociales`} → <b>Firmar operaciones</b>:</p>
+      <table class="eq-t" style="margin-top:4px"><thead><tr><th>Razón social</th><th>Adherente</th><th class="num">Cheques</th><th class="num">Total</th><th></th></tr></thead><tbody>
+      ${socs.map((sc) => { const r = por[sc]; return `<tr><td><b>${esc(nombreSoc(sc))}</b> <small style="color:var(--mut)">${esc(sc)}</small></td><td>${esc([...r.adh].join(', ') || '—')}</td>
+        <td class="num">${r.n}</td><td class="num">${M(r.tot)}</td><td class="${r.ok ? 'ok' : 'mal'}">${r.ok ? '✓' : '✗'}</td></tr>`; }).join('')}
+      <tr><td><b>Total</b></td><td></td><td class="num"><b>${socs.reduce((s, sc) => s + por[sc].n, 0)}</b></td><td class="num"><b>${M(socs.reduce((s, sc) => s + por[sc].tot, 0))}</b></td><td></td></tr>
+      </tbody></table>`;
+  }
+
   async function pintar() {
     const el = $('echeq'); if (!el) return;
     el.innerHTML = '<div class="mn-card"><div class="mn-l">ECHEQ a emitir</div><p>Cargando…</p></div>';
@@ -215,13 +235,15 @@
     const firma = aFirmar.length ? `<div class="mn-card" style="border:2px solid ${aFirmar.every((c) => c.ok) ? 'var(--pos)' : 'var(--neg)'}">
       <div class="mn-l">Pendiente de firma en Credicoop · ${dd(fecha)}</div>
       <div class="${aFirmar.every((c) => c.ok) ? 'ok' : 'mal'}" style="font-size:16px;margin:6px 0 2px">${aFirmar.every((c) => c.ok) ? '✓ Todo OK para firmar' : '✗ NO FIRMAR: hay diferencias'}</div>
+      ${resumenFirma(aFirmar)}
+      <details><summary class="mn-src" style="cursor:pointer">Ver detalle de cada cheque y controles</summary>
       <div class="eq-wrap"><table class="eq-t"><thead><tr><th>Soc.</th><th>Cheques</th><th class="num">Total</th><th>Controles</th></tr></thead><tbody>
       ${aFirmar.map((c) => { const a0 = c.aut[0] || {};
         return `<tr><td><b>${esc(c.s)}</b></td><td>${c.filas.map((r) => `${esc(r.nro)} · ${M(r.importe)}<small class="d">pago ${dd(r.fecha_pago)} · ${esc(r.benef)}</small>`).join('')}</td><td class="num">${M(totF(c))}</td>
           <td><span class="${c.aut.length ? 'ok' : 'mal'}">${c.aut.length ? '✓' : '✗'} Autorizado</span><small class="d">${c.aut.length ? 'por ' + esc(quien(a0.cargado_por)) + ' ' + esc(hora(a0.creado)) : 'sin OP'}</small>
             <span class="${c.ok ? 'ok' : 'mal'}">${c.ok ? '✓' : '✗'} Coincide con la OP</span><small class="d">importe, fecha de pago y beneficiario</small>
             <span class="ok">✓ El banco importó lo mismo</span><small class="d">controlado por el robot antes de enviar a la firma ${esc(hora(c.arch.actualizado))}</small></td></tr>`; }).join('')}
-      </tbody></table></div>
+      </tbody></table></div></details>
       <div class="eq-ops"><button class="btn sec" data-eq="estado">Ver si ya se firmó</button></div>
       <div class="mn-src">Total a firmar: <b>$ ${M(aFirmar.reduce((s, c) => s + totF(c), 0))}</b> en ${aFirmar.reduce((s, c) => s + c.filas.length, 0)} cheque(s). Se firma en Credicoop → Firmar operaciones.</div></div>` : '';
     const otros = cr.env.filter((c) => c.arch.estado !== 'cargado');
