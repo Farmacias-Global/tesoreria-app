@@ -46,8 +46,42 @@
 
   // ---- 1) OP autorizada. 16/12: puede haber varias OP por día (Del Sud, Farmaquen...): una OP con el mismo nombre de archivo reemplaza
   // solo sus renglones que todavía no se usaron; lo que ya se mandó a Credicoop queda congelado.
+  // 17/12 Carla: también sube el libro "Venta de cheques" (una pestaña por día, ej. 17122026) con DE | A | IMPORTE | F. EMISION | FECHA | BANCO.
+  // DE = sociedad que emite, A = sociedad del grupo que lo recibe (beneficiario). Se toma la pestaña del día elegido arriba.
+  const NOM_SOC = Object.fromEntries(Object.entries(NOMBRE).map(([n, c]) => [c, n]));
+  const CUIT_SOC = Object.fromEntries(Object.entries(SOC).map(([c, s]) => [s, c]));
+  const diaPestana = (n) => { const d = String(n).replace(/\D/g, ''); if (d.length < 7 || d.length > 8) return null; const y = d.slice(-4), m = d.slice(-6, -4), x = d.slice(0, -6).padStart(2, '0'); return `${y}-${m}-${x}`; };
+  function opVentaCheques(f, wb) {
+    const tabs = wb.SheetNames.filter((n) => diaPestana(n));
+    if (tabs.length < 3) return null; // no es el libro de Venta de cheques
+    const tab = tabs.find((n) => diaPestana(n) === fecha);
+    if (!tab) throw new Error(`no hay pestaña del ${dd(fecha)} (busco "${fecha.slice(8)}${fecha.slice(5, 7)}${fecha.slice(0, 4)}"). Elegí arriba el día de la pestaña.`);
+    const filas = XLSX.utils.sheet_to_json(wb.Sheets[tab], { header: 1, raw: true, defval: null });
+    const h = filas.findIndex((r) => String(r[0] || '').trim().toUpperCase() === 'DE' && String(r[1] || '').trim().toUpperCase() === 'A');
+    if (h < 0) throw new Error(`en la pestaña ${tab} no encuentro el encabezado DE | A | IMPORTE`);
+    const cab = filas[h].map((c) => String(c || '').trim().toUpperCase());
+    const col = (re) => cab.findIndex((c) => re.test(c));
+    const iI = col(/^IMPORTE/), iE = col(/EMISI/), iF = cab.findIndex((c, i) => /^FECHA/.test(c) && i !== iE), iN = col(/^CHEQUE/);
+    const out = [], malos = [];
+    for (const r of filas.slice(h + 1)) {
+      const de = String(r[0] || '').trim().toUpperCase(), a = String(r[1] || '').trim().toUpperCase(), imp = num(r[iI]);
+      if (!de && !a) continue; if (!imp) continue;
+      const fp = fechaDe(r[iF]), fe = iE >= 0 ? fechaDe(r[iE]) : fecha;
+      if (!CUIT_SOC[de] || !CUIT_SOC[a]) { malos.push(`${de}→${a} ${M(imp)}: no conozco la sigla`); continue; }
+      if (!fp || fp <= (fe || fecha)) { malos.push(`${de}→${a} ${M(imp)}: la fecha de pago ${dd(fp)} es anterior a la emisión ${dd(fe)}`); continue; }
+      const nro = iN >= 0 ? digitos(r[iN]) : '';
+      out.push({ fecha_op: fecha, op: `${f.name} · ${tab}`, soc: de, sociedad: NOM_SOC[de] || de, cuit: CUIT_SOC[de], importe: Math.round(imp * 100) / 100,
+        fecha_pago: fp, nro: nro || null, beneficiario_cuit: CUIT_SOC[a] });
+    }
+    if (malos.length) throw new Error(`pestaña ${tab}: ${malos.length} renglón(es) a corregir antes de subir: ` + malos.slice(0, 4).join(' · ') + (malos.length > 4 ? ` · y ${malos.length - 4} más` : ''));
+    if (!out.length) throw new Error(`la pestaña ${tab} no tiene cheques`);
+    return out;
+  }
+
   async function subirOP(f) {
     const { wb } = await leerLibro(f);
+    const vc = opVentaCheques(f, wb);
+    if (vc) return guardarOP(vc[0].op, vc);
     const ws = wb.Sheets[wb.SheetNames[0]], filas = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null });
     const h = filas.findIndex((r) => r.some((c) => /^sociedad$/i.test(String(c || '').trim())));
     if (h < 0) throw new Error('No encuentro la columna "Sociedad" en la OP');
@@ -74,11 +108,15 @@
       if (ben.length !== 11) throw new Error('El CUIT del beneficiario tiene que tener 11 números');
       out.forEach((o) => { o.beneficiario_cuit = ben; });
     }
-    const misma = datos.aut.filter((a) => a.op === f.name && !a.arch_id);
-    if (misma.length && !confirm(`Ya subiste "${f.name}" para el ${dd(fecha)}. ¿Reemplazar sus ${misma.length} renglones pendientes?`)) return;
+    return guardarOP(f.name, out);
+  }
+  async function guardarOP(nombre, out) {
+    const misma = datos.aut.filter((a) => a.op === nombre && !a.arch_id);
+    if (misma.length && !confirm(`Ya subiste "${nombre}" para el ${dd(fecha)}. ¿Reemplazar sus ${misma.length} renglones pendientes?`)) return;
     if (misma.length) { const del = await sb.from('echeq_aut').delete().in('id', misma.map((a) => a.id)); if (del.error) throw new Error(del.error.message); }
     const ins = await sb.from('echeq_aut').insert(out); if (ins.error) throw new Error(ins.error.message);
-    T.aviso(`OP "${f.name}" cargada: ${out.length} renglones autorizados.`);
+    const tot = out.reduce((s, o) => s + o.importe, 0);
+    T.aviso(`OP "${nombre}" cargada: ${out.length} cheques autorizados por ${M(tot)}.`);
   }
 
   // ---- 2) archivos ECHEQ de Ailin
