@@ -150,7 +150,7 @@
   }
 
   const BANCO = { subido: ['', 'En la app'], enviar: ['amb', 'Enviado al robot…'], cargando: ['amb', 'Cargando en Credicoop…'], cargado: ['ok', 'Cargado en Credicoop (falta firma)'],
-    revisar: ['amb', 'Revisar en Credicoop'], error: ['mal', 'Error al cargar'], firmado: ['ok', '✓ Firmado'], retenido: ['mal', '✗ RETENIDA en Credicoop'] };
+    revisar: ['amb', 'Revisar en Credicoop'], error: ['mal', 'Error al cargar'], firmado: ['ok', '✓ Firmado'], retenido: ['mal', '✗ RETENIDA en Credicoop'], sin_pendiente: ['ok', 'Ya no está pendiente de firma (firmada o cancelada)'] };
   const quien = (e) => ({ cmarchant: 'Carla', proveedorescyo: 'Valeria', proveedores: 'Ailin', lsilvestrini: 'Silvestrini' }[String(e || '').split('@')[0]] || String(e || '').split('@')[0]);
   const hora = (t) => t ? new Date(t).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
   const listosDe = (cr) => cr.pend.filter((c) => c.ok && c.arch && c.arch.estado === 'subido').concat(cr.env.filter((c) => c.ok && ['revisar', 'error'].includes(c.arch.estado)));
