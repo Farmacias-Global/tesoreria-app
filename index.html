@@ -273,7 +273,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 <script>
 {
 // versión: si en el servidor hay una más nueva, la app se recarga sola (el celu a veces guarda la vieja)
-const VERSION = '2026-12-17-1310';
+const VERSION = '2026-12-17-1315';
 const revisarVersion = () => fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.ok ? r.text() : '').then((v) => { v = v.trim();
   if (/access_token|error_description/.test(location.hash)) return; // volviendo del mail de confirmación: no recargar (se perdería el ingreso)
   if (v && v !== VERSION && sessionStorage.getItem('recargado') !== v) { sessionStorage.setItem('recargado', v); location.replace(location.pathname + '?v=' + v + location.hash); } }).catch(() => {});
@@ -786,7 +786,12 @@ $('mSaldo').onclick = () => { modo = 'saldo'; try { localStorage.setItem('modo',
 $('mDisp').onclick = () => { modo = 'disp'; try { localStorage.setItem('modo', modo); } catch (e) {} pintar(); };
 $('actTodo').onclick = () => actualizar('todos');
 $('estCerrar').onclick = () => { $('estado').classList.remove('on', 'mal', 'bien'); $('jobs').innerHTML = ''; };
-$('recargar').onclick = () => cargar();
+// 17/12 Carla: Refrescar también trae la versión nueva de la app si la hay (no solo los datos)
+$('recargar').onclick = async () => {
+  const v = await fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.ok ? r.text() : '').then((x) => x.trim()).catch(() => '');
+  if (v && v !== VERSION) { location.replace(location.pathname + '?v=' + v + location.hash); return; }
+  cargar();
+};
 $('fNT').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) subirNT(f); };
 $('hCerrar').onclick = () => { $('hoja').classList.remove('on'); periodo = null; };
 $('salir').addEventListener('click', () => { yo = ''; });
