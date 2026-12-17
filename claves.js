@@ -13,6 +13,8 @@
     ['Hipotecario', 'Hipotecario', [['HIPO_DNI', 'DNI'], ['HIPO_USUARIO', 'Usuario'], ['HIPO_CLAVE', 'Clave']]],
     ['Chubut', 'Chubut', [['CHUBUT_USUARIO', 'Usuario'], ['CHUBUT_CLAVE', 'Clave']]],
     ['Santander', 'Santander', [['SANTANDER_USUARIO', 'Usuario'], ['SANTANDER_CLAVE', 'Clave']]],
+    // 17/12: BBVA Empresas (PB, AP, HS). Sin robot todavía: primero se exploran las pantallas.
+    ['BBVA', '', [['BBVA_EMPRESA', 'Código de empresa'], ['BBVA_USUARIO', 'Código de usuario'], ['BBVA_CLAVE', 'Clave de acceso']]],
     ['ARCA · Silvestrini (MT, RT, GB)', 'ARCA', [['ARCA1_CUIT', 'CUIT'], ['ARCA1_CLAVE', 'Clave fiscal']]],
     ['ARCA · Pérez (FQ, CR, TF, DB, RH, BP, OS, HS, TR, PB)', 'ARCA', [['ARCA2_CUIT', 'CUIT'], ['ARCA2_CLAVE', 'Clave fiscal']]],
     ['ARCA · Lanz (LJ, PS, HB, AP)', 'ARCA', [['ARCA3_CUIT', 'CUIT'], ['ARCA3_CLAVE', 'Clave fiscal']]],
@@ -81,6 +83,7 @@
       fm.querySelectorAll('input').forEach((i) => { i.value = ''; });
       const robot = fm.dataset.robot;
       msg.className = 'cv-msg cv-ok';
+      if (!robot) { msg.textContent = `Guardado (${vals.length}).`; btn.disabled = false; return; }
       msg.innerHTML = `Guardado (${vals.length}). <button class="lnk" type="button">Probar ahora: actualizar ${esc(robot === 'ARCA' ? 'ARCA' : robot)}</button>`;
       msg.querySelector('button').onclick = () => { document.querySelector('.cv-fondo').remove(); T.actualizar(robot); };
     } catch (e) { msg.className = 'cv-msg cv-mal'; msg.textContent = 'No se pudo: ' + e.message; }
