@@ -100,6 +100,13 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 .dsoc{display:grid;grid-template-columns:52px 1fr auto;gap:2px 10px;align-items:center;padding:12px 16px;border-top:1px solid var(--line)}
 .dsoc:first-child{border-top:0}
 .dsoc .det{white-space:normal}
+/* 17/12 Carla: tildar cuentas en Disponible y sumar arriba */
+.dsoc .soc label{display:flex;align-items:center;gap:6px;cursor:pointer}
+.dsoc input.sel{width:20px;height:20px;accent-color:#3ec7f4;margin:0;flex:none}
+.dsoc.tild{background:rgba(62,199,244,.08)}
+.selbar{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 10px;padding:12px 16px;border:1px solid #3ec7f4;border-radius:14px;background:#0b2233}
+.selbar .lbl{color:var(--mut);font-size:13px}.selbar .big{font-size:22px;font-weight:800}.selbar .big.neg{color:var(--neg)}
+.selbar button{margin-left:auto}
 .esp{color:var(--amb)}
 .nota{font-size:12px;color:var(--mut);padding:10px 16px 14px}
 .vacio{padding:30px 16px;text-align:center;color:var(--mut)}
@@ -273,7 +280,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 <script>
 {
 // versión: si en el servidor hay una más nueva, la app se recarga sola (el celu a veces guarda la vieja)
-const VERSION = '2026-12-17-1315';
+const VERSION = '2026-12-17-1545';
 const revisarVersion = () => fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.ok ? r.text() : '').then((v) => { v = v.trim();
   if (/access_token|error_description/.test(location.hash)) return; // volviendo del mail de confirmación: no recargar (se perdería el ingreso)
   if (v && v !== VERSION && sessionStorage.getItem('recargado') !== v) { sessionStorage.setItem('recargado', v); location.replace(location.pathname + '?v=' + v + location.hash); } }).catch(() => {});
@@ -420,19 +427,40 @@ function pintarDisp(bancos) {
   $('total').textContent = '$ ' + millones(tot); $('total').classList.toggle('neg', tot < 0);
   const ult = datos.map((c) => c.actualizado).filter(Boolean).sort().pop();
   $('subtot').textContent = `sin negativos, salvo BPN y Credicoop · ${hora(ult)}`;
-  $('lista').innerHTML = bancos.map((b) => {
+  dispActual = {};
+  $('lista').innerHTML = '<div class="selbar" id="selBar" hidden></div>' + bancos.map((b) => {
     const d = dispBanco(b);
+    d.filas.forEach((f) => { dispActual[b + '|' + f.s] = { b, s: f.s, disp: f.disp }; });
     return `<section class="banco ${abiertos.has(b) ? 'abierto' : ''}" data-b="${esc(b)}">
       <button class="bhead" data-abrir="${esc(b)}"><span class="n">${esc(NOMBRE[b] || b)}<span class="t">acuerdos $ ${millones(d.acuerdo)}</span></span>
         <span class="s num ${d.total < 0 ? 'neg' : ''}">$ ${millones(d.total)}</span><span class="chev">›</span></button>
-      <div class="cuentas">${d.filas.map((f) => `<div class="dsoc">
-          <div class="soc">${esc(f.s)}</div>
+      <div class="cuentas">${d.filas.map((f) => { const k = b + '|' + f.s; return `<div class="dsoc ${tildadas.has(k) ? 'tild' : ''}">
+          <div class="soc"><label><input type="checkbox" class="sel" data-sel="${esc(k)}" ${tildadas.has(k) ? 'checked' : ''} aria-label="Sumar ${esc(f.s)}">${esc(f.s)}</label></div>
           <div class="det">saldo <span class="num ${f.saldo < 0 ? 'neg' : ''}">${millones(f.saldo)}</span> · acuerdo <span class="num">${millones(f.ac)}</span>${f.esp ? `<br><span class="esp">incluye especial ${millones(f.esp)} hasta ${fmtEsp(f.hasta)}</span>` : ''}${Math.abs(f.dif) >= 1 ? `<br><span class="esp">el banco retiene ${millones(-f.dif)} (dato del banco)</span>` : ''}</div>
-          <div class="sal num ${f.disp < 0 ? 'neg' : ''}">$ ${$$(f.disp, 0)}</div></div>`).join('')}
+          <div class="sal num ${f.disp < 0 ? 'neg' : ''}">$ ${$$(f.disp, 0)}</div></div>`; }).join('')}
         ${!RESTA_NEG.has(b) && d.filas.some((f) => f.disp < 0) ? '<div class="nota">Los disponibles en rojo no restan en el total del banco.</div>' : ''}
       </div></section>`;
   }).join('') + tarjetaMP(true);
+  pintarSel();
 }
+// 17/12 Carla: cuentas tildadas en Disponible (se recuerdan en este equipo) y su suma arriba
+let dispActual = {};
+const tildadas = new Set((() => { try { return JSON.parse(localStorage.getItem('tildadas') || '[]'); } catch (e) { return []; } })());
+const guardarTild = () => { try { localStorage.setItem('tildadas', JSON.stringify([...tildadas])); } catch (e) {} };
+function pintarSel() {
+  const bar = $('selBar'); if (!bar) return;
+  const sel = [...tildadas].filter((k) => dispActual[k]);
+  if (!sel.length) { bar.hidden = true; return; }
+  const t = sel.reduce((a, k) => a + Number(dispActual[k].disp || 0), 0);
+  bar.hidden = false;
+  bar.innerHTML = `<div><div class="lbl">Suma de ${sel.length} cuenta${sel.length > 1 ? 's' : ''} tildada${sel.length > 1 ? 's' : ''}</div><div class="big num ${t < 0 ? 'neg' : ''}">$ ${$$(t, 0)}</div></div><button class="btn sec" id="selLimpiar" type="button">Destildar todo</button>`;
+  $('selLimpiar').onclick = () => { tildadas.clear(); guardarTild(); document.querySelectorAll('input.sel').forEach((i) => { i.checked = false; i.closest('.dsoc').classList.remove('tild'); }); pintarSel(); };
+}
+document.addEventListener('change', (e) => {
+  const i = e.target; if (!i.matches || !i.matches('input.sel')) return;
+  if (i.checked) tildadas.add(i.dataset.sel); else tildadas.delete(i.dataset.sel);
+  i.closest('.dsoc').classList.toggle('tild', i.checked); guardarTild(); pintarSel();
+});
 
 // Mercado Pago (API): saldo en cuenta + a liquidar por sociedad; las no autorizadas muestran el botón para autorizar
 const mpSaldo = () => mpd.filter((m) => m.autorizada).reduce((a, m) => a + Number(m.saldo || 0), 0);
