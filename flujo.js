@@ -777,7 +777,20 @@
         <button class="lnk" data-fl="subir">Subir Cash nuevo</button><button class="lnk" data-fl="venta">Subir Venta de cheques${F.venta ? '' : ' (para ver el banco de cada cheque)'}</button></div>
     </div>`;
   }
-  let filtroImp = 'venc', vistaPlan = 'porv';
+  let filtroImp = 'venc', vistaPlan = 'porv', agrupImp = 'imp';
+  // 18/12 Carla: impuestos agrupados — intereses todos juntos, lo que compone el F.931, lo de SICORE y lo de Ganancias
+  const COD931 = new Set(['301', '302', '303', '304', '312', '351', '352', '360', '935', '28', '270']);
+  const CODSICORE = new Set(['217', '787', '767', '218', '219', '788']);
+  const CODGAN = new Set(['10', '11', '103']);
+  function catImp(r) {
+    const cod = (String(r.impuesto || '').match(/^(\d+)/) || [])[1] || '';
+    if (/inter[eé]s/i.test(r.concepto || '')) return 'Intereses';
+    if (COD931.has(cod)) return 'F.931 · cargas sociales';
+    if (CODSICORE.has(cod)) return 'SICORE · retenciones';
+    if (CODGAN.has(cod)) return 'Ganancias';
+    return String(r.impuesto || 'Otros').replace(/^\d+ - /, '');
+  }
+  const grupoMn = (id, lab, n, v, cuerpo, M) => `<details class="mn-g" data-g="${esc(id)}" ${abiertosMn.has(id) ? 'open' : ''}><summary><span>${lab} <small>(${n})</small></span><b class="num neg">${M(-v)}</b></summary><div class="mn-its">${cuerpo}</div></details>`;
   // 18/12 Carla: cuota de plan pagada según "Ver Pagos" de Mis Facilidades
   // ARCA dice "Cuota Cancelada" (paga) o "Cuota Impaga"; si hay estado manda el estado
   const cuotaPaga = (c) => c.pagadoApp || (c.estado ? /cancel|pagad|abonad|imputad/i.test(c.estado) && !/impag/i.test(c.estado) : !!c.pagado);
@@ -800,10 +813,15 @@
       const pg = cs.filter(cuotaPaga), pn = cs.filter(pend), id = 'mfm:' + m;
       const vencidas = pn.filter((c) => (c.vence2 || c.vence) < h);
       html += `<details class="mn-g" data-g="${id}" ${abiertosMn.has(id) ? 'open' : ''}><summary><span>${esc(nomMes(m))} <small>(${cs.length} cuota${cs.length > 1 ? 's' : ''}${conDato ? ` · ${pg.length} pagas` : ''}${vencidas.length ? ` · <b class="neg">${vencidas.length} sin pago</b>` : ''})</small></span><b class="num neg">${M(-tot(conDato ? pn : cs))}</b></summary>
-        <div class="mn-its">${cs.map((c) => {
+        <div class="mn-its">${(() => { const fC = (c) => {
           const paga = cuotaPaga(c), venc = (c.vence2 || c.vence) < h, en2 = !paga && c.vence < h && c.vence2 && c.vence2 >= h;
           const est = c.pagadoApp ? `<span class="pos">marcada pagada por ${esc(String((A.elec[c.clave] || {}).pagado_por || '').split('@')[0])}</span>` : !conDato ? '' : paga ? `<span class="pos">pagada${c.pagado ? ' ' + dd(c.pagado) : ''}</span>` : venc ? '<b class="neg">sin pago</b>' : en2 ? `<span class="esp">pendiente · 2º vto ${dd(c.vence2)}</span>` : 'por vencer';
-          return `<div class="ar-r"><div class="fl-itx"><b>${esc(c.soc)} · plan ${esc(c.plan)} · cuota ${esc(c.cuota)}${c.cant_cuotas && /^\d+$/.test(c.cuota) ? '/' + c.cant_cuotas : ''}</b><small>${esc((c.tipo || '').replace(/^RG \d+ - /, ''))} · vence ${dd(c.vence)}${c.vence.slice(0, 4) !== h.slice(0, 4) ? '/' + c.vence.slice(2, 4) : ''}${est ? ' · ' + est : ''}</small></div><span class="num ${paga ? '' : 'neg'}">${$$(-c.deuda, 0)}</span>${paga ? '' : `<button class="lnk fl-ign" data-arca-pag="${esc(c.clave)}">Pagado</button>`}</div>`; }).join('')}</div></details>`;
+          return `<div class="ar-r"><div class="fl-itx"><b>Plan ${esc(c.plan)} · cuota ${esc(c.cuota)}${c.cant_cuotas && /^\d+$/.test(c.cuota) ? '/' + c.cant_cuotas : ''}</b><small>${esc((c.tipo || '').replace(/^RG \d+ - /, ''))} · vence ${dd(c.vence)}${c.vence.slice(0, 4) !== h.slice(0, 4) ? '/' + c.vence.slice(2, 4) : ''}${est ? ' · ' + est : ''}</small></div><span class="num ${paga ? '' : 'neg'}">${$$(-c.deuda, 0)}</span>${paga ? '' : `<button class="lnk fl-ign" data-arca-pag="${esc(c.clave)}">Pagado</button>`}</div>`; };
+          // 18/12 Carla: el mes se abre por sociedad y después cada plan
+          const g = {}; for (const c of cs) (g[c.soc] = g[c.soc] || []).push(c);
+          return Object.entries(g).sort((a, b) => a[0].localeCompare(b[0])).map(([soc, xs]) => { const pn2 = xs.filter(pend), vs = pn2.filter((c) => (c.vence2 || c.vence) < h), sid = id + ':' + soc;
+            return `<details class="mn-g" data-g="${sid}" ${abiertosMn.has(sid) ? 'open' : ''}><summary><span>${esc(soc)} <small>(${xs.length} plan${xs.length > 1 ? 'es' : ''}${vs.length ? ` · <b class="neg">${vs.length} sin pago</b>` : ''})</small></span><b class="num neg">${M(-tot(conDato ? pn2 : xs))}</b></summary>
+              <div class="mn-its">${xs.sort((a, b) => a.plan.localeCompare(b.plan)).map(fC).join('')}</div></details>`; }).join(''); })()}</div></details>`;
     }
     return html;
   }
@@ -834,13 +852,23 @@
         <div class="mn-grid g3"><div><small>Vencido</small><b class="num neg">${M(-tot(vencidos))}</b></div><div><small>Por vencer</small><b class="num neg">${M(-tot(porv))}</b></div><div><small>Saldos a favor</small><b class="num pos">${M(fav)}</b></div></div>
         <div class="mn-ap"><span>Incluido en el flujo (${enFlujo.length})</span><span class="num">${M(-tot(enFlujo))} M</span></div></div>
       <div class="fl-ops"><button class="chip2" data-imp="venc" aria-pressed="${filtroImp === 'venc'}">Vencidos (${vencidos.length})</button><button class="chip2" data-imp="porv" aria-pressed="${filtroImp === 'porv'}">Por vencer (${porv.length})</button><button class="chip2" data-imp="todos" aria-pressed="${filtroImp === 'todos'}">Todos</button></div>`;
-    for (const soc of SOC_ORDEN) {
-      const rr = xs.filter((r) => r.soc === soc).sort((a, b) => (a.vto || '').localeCompare(b.vto || '') || b.deuda - a.deuda);
+    // 18/12: por impuesto (agrupado) → sociedad, o por sociedad → impuesto
+    html += `<div class="fl-ops"><span>Ver</span><button class="chip2" data-agimp="imp" aria-pressed="${agrupImp === 'imp'}">Por impuesto</button><button class="chip2" data-agimp="soc" aria-pressed="${agrupImp === 'soc'}">Por sociedad</button></div>`;
+    const orden = (rr) => rr.sort((a, b) => (a.vto || '').localeCompare(b.vto || '') || b.deuda - a.deuda);
+    const porTot = (g) => Object.entries(g).sort((a, b) => tot(b[1]) - tot(a[1]));
+    const agrupar2 = (rr, k) => { const g = {}; for (const r of rr) (g[k(r)] = g[k(r)] || []).push(r); return g; };
+    if (agrupImp === 'imp') {
+      for (const [cat, rr] of porTot(agrupar2(xs, catImp))) {
+        const sub = porTot(agrupar2(rr, (r) => r.soc)).map(([soc, rs]) => grupoMn('imp:' + cat + ':' + soc, esc(soc), rs.length, tot(rs), orden(rs).map(fila).join(''), M)).join('');
+        html += grupoMn('imp:' + cat, `<b>${esc(cat)}</b>`, rr.length, tot(rr), sub, M);
+      }
+      if (!xs.length) html += '<div class="mn-n">Sin deuda en este filtro.</div>';
+    } else for (const soc of SOC_ORDEN) {
+      const rr = xs.filter((r) => r.soc === soc);
       const rs = A.res.find((r) => r.soc === soc) || {};
       if (!rr.length && filtroImp !== 'todos') continue;
-      const id = 'imp:' + soc;
-      html += `<details class="mn-g" data-g="${id}" ${abiertosMn.has(id) ? 'open' : ''}><summary><span>${esc(soc)} <small>(${rr.length}) · leído ${esc(String(rs.leido || '').slice(8, 10) + '/' + String(rs.leido || '').slice(5, 7))}</small></span><b class="num neg">${M(-tot(rr))}</b></summary>
-        <div class="mn-its">${rr.map(fila).join('') || '<div class="mn-n">Sin deuda en este filtro.</div>'}</div></details>`;
+      const sub = porTot(agrupar2(rr, catImp)).map(([cat, cs]) => grupoMn('imp:' + soc + ':' + cat, esc(cat), cs.length, tot(cs), orden(cs).map(fila).join(''), M)).join('');
+      html += grupoMn('imp:' + soc, `${esc(soc)} <small>· leído ${esc(String(rs.leido || '').slice(8, 10) + '/' + String(rs.leido || '').slice(5, 7))}</small>`, rr.length, tot(rr), sub || '<div class="mn-n">Sin deuda en este filtro.</div>', M);
     }
     // planes de pago (Mis Facilidades): cuotas por vencer
     const cpv = (A.cuotas || []).filter((c) => c.vto >= h && !c.pagadoApp);
@@ -920,6 +948,7 @@
   document.addEventListener('click', (e) => {
     const ti = e.target.closest('[data-imp]'); if (ti) { filtroImp = ti.dataset.imp; pintarImpuestos(); return; }
     const tp = e.target.closest('[data-plv]'); if (tp) { vistaPlan = tp.dataset.plv; pintarImpuestos(); return; }
+    const ta = e.target.closest('[data-agimp]'); if (ta) { agrupImp = ta.dataset.agimp; pintarImpuestos(); return; }
     const pa = e.target.closest('[data-arca-pag],[data-arca-nopag]');
     if (pa && F && F.arca) { const si = !!pa.dataset.arcaPag, cl = pa.dataset.arcaPag || pa.dataset.arcaNopag;
       guardarArca(cl, si ? { pagado: true, incluir: false, pagado_por: T.usuario(), pagado_en: new Date().toISOString() } : { pagado: false, pagado_por: null, pagado_en: null });
