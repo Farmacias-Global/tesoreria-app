@@ -221,13 +221,22 @@
       .map((r) => ({ ...r, vto: r.vence || venceARCA(r), estimado: !r.vence }));
     // Mis Facilidades (15/12): cuotas de los planes vigentes. Tecfield va por otro circuito.
     const cuotas = cuo.filter((c) => c.soc !== 'TF').map((c) => ({ ...c, mf: true, deuda: Number(c.total || 0), vto: c.vence, clave: ['mf', c.cuit, c.plan, c.cuota].join('|') }));
-    return { res, rows: todas.filter((r) => !otro(r)), otros: todas.filter(otro), elec: Object.fromEntries(elec.map((e) => [e.clave, e])), cuotas, mfLeido: mfl };
+    const A = { res, todasRows: todas.filter((r) => !otro(r)), otros: todas.filter(otro), elec: Object.fromEntries(elec.map((e) => [e.clave, e])), cuotas, mfLeido: mfl };
+    return repartir(A);
+  }
+  // 18/12 Carla: impuestos y cuotas marcados "Pagado" desde la app: salen de la deuda y del flujo (mandan sobre lo que lea el robot)
+  const pagApp = (A, r) => !!(A.elec[r.clave] && A.elec[r.clave].pagado);
+  function repartir(A) {
+    A.rows = A.todasRows.filter((r) => !pagApp(A, r));
+    for (const c of A.cuotas) c.pagadoApp = pagApp(A, c);
+    A.pagadosApp = A.todasRows.filter((r) => pagApp(A, r)).concat(A.cuotas.filter((c) => c.pagadoApp));
+    return A;
   }
   // renglones de ARCA elegidos para el flujo, con su fecha
   function arcaEnFlujo() {
     if (!F || !F.arca) return [];
     const h = hoy();
-    return F.arca.rows.concat(F.arca.cuotas || []).filter((r) => F.arca.elec[r.clave] && F.arca.elec[r.clave].incluir).map((r) => {
+    return F.arca.rows.concat((F.arca.cuotas || []).filter((c) => !c.pagadoApp)).filter((r) => F.arca.elec[r.clave] && F.arca.elec[r.clave].incluir).map((r) => {
       const e = F.arca.elec[r.clave]; let f = e.fecha || (r.vto && r.vto >= h ? r.vto : h); if (f < h) f = h;
       return { ...r, fecha: f };
     });
@@ -591,7 +600,7 @@
   let filtroImp = 'venc', vistaPlan = 'porv';
   // 18/12 Carla: cuota de plan pagada según "Ver Pagos" de Mis Facilidades
   // ARCA dice "Cuota Cancelada" (paga) o "Cuota Impaga"; si hay estado manda el estado
-  const cuotaPaga = (c) => (c.estado ? /cancel|pagad|abonad|imputad/i.test(c.estado) && !/impag/i.test(c.estado) : !!c.pagado);
+  const cuotaPaga = (c) => c.pagadoApp || (c.estado ? /cancel|pagad|abonad|imputad/i.test(c.estado) && !/impag/i.test(c.estado) : !!c.pagado);
   const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
   const nomMes = (ym) => MESES[+ym.slice(5, 7) - 1] + ' ' + ym.slice(0, 4);
   // vista por mes de vencimiento REAL (no la fecha en que se va a pagar): pagadas, pendientes y por vencer de cada mes
@@ -613,8 +622,8 @@
       html += `<details class="mn-g" data-g="${id}" ${abiertosMn.has(id) ? 'open' : ''}><summary><span>${esc(nomMes(m))} <small>(${cs.length} cuota${cs.length > 1 ? 's' : ''}${conDato ? ` · ${pg.length} pagas` : ''}${vencidas.length ? ` · <b class="neg">${vencidas.length} sin pago</b>` : ''})</small></span><b class="num neg">${M(-tot(conDato ? pn : cs))}</b></summary>
         <div class="mn-its">${cs.map((c) => {
           const paga = cuotaPaga(c), venc = (c.vence2 || c.vence) < h, en2 = !paga && c.vence < h && c.vence2 && c.vence2 >= h;
-          const est = !conDato ? '' : paga ? `<span class="pos">pagada${c.pagado ? ' ' + dd(c.pagado) : ''}</span>` : venc ? '<b class="neg">sin pago</b>' : en2 ? `<span class="esp">pendiente · 2º vto ${dd(c.vence2)}</span>` : 'por vencer';
-          return `<div class="ar-r"><div class="fl-itx"><b>${esc(c.soc)} · plan ${esc(c.plan)} · cuota ${esc(c.cuota)}${c.cant_cuotas && /^\d+$/.test(c.cuota) ? '/' + c.cant_cuotas : ''}</b><small>${esc((c.tipo || '').replace(/^RG \d+ - /, ''))} · vence ${dd(c.vence)}${c.vence.slice(0, 4) !== h.slice(0, 4) ? '/' + c.vence.slice(2, 4) : ''}${est ? ' · ' + est : ''}</small></div><span class="num ${paga ? '' : 'neg'}">${$$(-c.deuda, 0)}</span></div>`; }).join('')}</div></details>`;
+          const est = c.pagadoApp ? `<span class="pos">marcada pagada por ${esc(String((A.elec[c.clave] || {}).pagado_por || '').split('@')[0])}</span>` : !conDato ? '' : paga ? `<span class="pos">pagada${c.pagado ? ' ' + dd(c.pagado) : ''}</span>` : venc ? '<b class="neg">sin pago</b>' : en2 ? `<span class="esp">pendiente · 2º vto ${dd(c.vence2)}</span>` : 'por vencer';
+          return `<div class="ar-r"><div class="fl-itx"><b>${esc(c.soc)} · plan ${esc(c.plan)} · cuota ${esc(c.cuota)}${c.cant_cuotas && /^\d+$/.test(c.cuota) ? '/' + c.cant_cuotas : ''}</b><small>${esc((c.tipo || '').replace(/^RG \d+ - /, ''))} · vence ${dd(c.vence)}${c.vence.slice(0, 4) !== h.slice(0, 4) ? '/' + c.vence.slice(2, 4) : ''}${est ? ' · ' + est : ''}</small></div><span class="num ${paga ? '' : 'neg'}">${$$(-c.deuda, 0)}</span>${paga ? '' : `<button class="lnk fl-ign" data-arca-pag="${esc(c.clave)}">Pagado</button>`}</div>`; }).join('')}</div></details>`;
     }
     return html;
   }
@@ -635,7 +644,8 @@
       return `<div class="ar-r ${inc ? 'inc' : ''}"><div class="fl-itx"><b>${esc(r.impuesto.replace(/^\d+ - /, ''))}</b><small>${esc(r.periodo.slice(4, 6) !== '00' ? r.periodo.slice(4, 6) + '/' + r.periodo.slice(0, 4) : r.periodo.slice(0, 4))} · ${esc(r.concepto)}${r.cuota && r.cuota !== '0' ? ' ' + esc(r.cuota) : ''}${r.estado_pago ? ' · ' + esc(r.estado_pago) : ''} · ${r.vto ? (venc(r) ? 'venció' : 'vence') + ' ' + dd(r.vto) + (r.estimado ? ' (estimado)' : '') : 'vencido'}</small></div>
         <span class="num neg">${$$(-r.deuda, 0)}</span>
         <label class="ar-inc"><input type="checkbox" data-arca-inc="${esc(r.clave)}" ${inc ? 'checked' : ''}> flujo</label>
-        <input type="date" class="fl-f" data-arca-f="${esc(r.clave)}" value="${(e && e.fecha) || (r.vto && r.vto >= h ? r.vto : h)}" ${inc ? '' : 'disabled'} aria-label="Fecha en el flujo"></div>`; };
+        <input type="date" class="fl-f" data-arca-f="${esc(r.clave)}" value="${(e && e.fecha) || (r.vto && r.vto >= h ? r.vto : h)}" ${inc ? '' : 'disabled'} aria-label="Fecha en el flujo">
+        <button class="lnk fl-ign" data-arca-pag="${esc(r.clave)}" title="Ya se pagó: sacarlo de la deuda y del flujo">Pagado</button></div>`; };
     const ult = A.res.map((r) => r.leido).sort().pop() || '';
     let html = `<div class="mn"><div class="mn-q">Impuestos · ARCA</div><h2 class="mn-dia">Deuda por sociedad</h2>
       <div class="fl-ops"><button class="btn pri" data-fl="arcaAct">Actualizar CTAS TR</button><button class="btn pri" data-fl="arcaMf">Actualizar MIS FAC</button><button class="btn sec" data-fl="arcaXls">Descargar Excel</button>
@@ -653,14 +663,15 @@
         <div class="mn-its">${rr.map(fila).join('') || '<div class="mn-n">Sin deuda en este filtro.</div>'}</div></details>`;
     }
     // planes de pago (Mis Facilidades): cuotas por vencer
-    const cpv = (A.cuotas || []).filter((c) => c.vto >= h);
+    const cpv = (A.cuotas || []).filter((c) => c.vto >= h && !c.pagadoApp);
     if ((A.mfLeido || []).length || cpv.length) {
       const en30 = cpv.filter((c) => c.vto <= sumar(h, 30)), incC = cpv.filter((c) => A.elec[c.clave] && A.elec[c.clave].incluir);
       const filaC = (c) => { const e = A.elec[c.clave], inc = !!(e && e.incluir);
         return `<div class="ar-r ${inc ? 'inc' : ''}"><div class="fl-itx"><b>Plan ${esc(c.plan)} · cuota ${esc(c.cuota)}${c.cant_cuotas && /^\d+$/.test(c.cuota) ? '/' + c.cant_cuotas : ''}</b><small>${esc((c.tipo || '').replace(/^RG \d+ - /, ''))} · vence ${dd(c.vto)}${c.vence2 ? ' (2º vto ' + dd(c.vence2) + ' ' + $$(-Number(c.total2 || 0), 0) + ')' : ''}</small></div>
           <span class="num neg">${$$(-c.deuda, 0)}</span>
           <label class="ar-inc"><input type="checkbox" data-arca-inc="${esc(c.clave)}" ${inc ? 'checked' : ''}> flujo</label>
-          <input type="date" class="fl-f" data-arca-f="${esc(c.clave)}" value="${(e && e.fecha) || c.vto}" ${inc ? '' : 'disabled'} aria-label="Fecha en el flujo"></div>`; };
+          <input type="date" class="fl-f" data-arca-f="${esc(c.clave)}" value="${(e && e.fecha) || c.vto}" ${inc ? '' : 'disabled'} aria-label="Fecha en el flujo">
+          <button class="lnk fl-ign" data-arca-pag="${esc(c.clave)}" title="Ya se pagó: sacarla del flujo">Pagado</button></div>`; };
       const ultM = (A.mfLeido || []).map((r) => r.leido).sort().pop() || '';
       html += `<div class="mn-card" style="margin-top:14px"><div class="mn-l">Planes de pago · Mis Facilidades · cuotas por vencer · millones $</div><div class="mn-big num neg">${M(-tot(cpv))}<small>M</small></div>
         <div class="mn-grid g3"><div><small>Próximos 30 días</small><b class="num neg">${M(-tot(en30))}</b></div><div><small>Cuotas</small><b class="num">${cpv.length}</b></div><div><small>En el flujo</small><b class="num neg">${M(-tot(incC))}</b></div></div>
@@ -675,6 +686,10 @@
           <div class="mn-its">${rr.map(filaC).join('')}</div></details>`;
       }
     }
+    if ((A.pagadosApp || []).length) html += `<details class="mn-g" data-g="imp:pag" ${abiertosMn.has('imp:pag') ? 'open' : ''}><summary><span>Marcados como pagados <small>(${A.pagadosApp.length}) · no cuentan en la deuda ni en el flujo</small></span><b class="num">${M(-tot(A.pagadosApp))}</b></summary>
+      <div class="mn-its">${A.pagadosApp.map((r) => { const e = A.elec[r.clave] || {};
+        return `<div class="ar-r"><div class="fl-itx"><b>${esc(r.soc)} · ${r.mf ? 'plan ' + esc(r.plan) + ' · cuota ' + esc(r.cuota) : esc(String(r.impuesto || '').replace(/^\d+ - /, ''))}</b><small>${r.mf ? '' : esc(String(r.periodo || '').slice(4, 6) + '/' + String(r.periodo || '').slice(0, 4)) + ' · ' + esc(r.concepto || '') + ' · '}vence ${dd(r.vto)} · pagado según ${esc(String(e.pagado_por || '').split('@')[0])}${e.pagado_en ? ' el ' + dd(String(e.pagado_en).slice(0, 10)) : ''}</small></div>
+          <span class="num">${$$(-r.deuda, 0)}</span><button class="lnk" data-arca-nopag="${esc(r.clave)}">Deshacer</button></div>`; }).join('')}</div></details>`;
     html += `<details class="mn-g" data-g="imp:fav" ${abiertosMn.has('imp:fav') ? 'open' : ''}><summary><span>Saldos a favor <small>(informativo)</small></span><b class="num pos">${M(fav)}</b></summary>
       <div class="mn-its">${A.res.filter((r) => r.soc !== 'TF').map((r) => `<div class="fl-d dd"><span>${esc(r.soc)}</span><span class="num">téc. ${M(Number(r.saldo_tecnico || 0))} · SLD ${M(Number(r.sld || 0))}</span><span class="num pos">otros ${M(Number(r.otros_creditos || 0))}</span></div>`).join('')}</div></details>
       ${A.otros && A.otros.length ? `<div class="mn-nota">Tecfield: solo se muestra SICORE. Sus otros impuestos (${A.otros.length}, ${M(-tot(A.otros))} M) y sus saldos a favor van por otro circuito y no se cuentan acá.</div>` : ''}
@@ -684,10 +699,10 @@
   }
   function excelArca() {
     const A = F.arca, h = hoy(), fx = (d) => (d ? T.comoFecha(d) : '');
-    const det = A.rows.map((r) => { const e = A.elec[r.clave];
+    const det = (A.todasRows || A.rows).map((r) => { const e = A.elec[r.clave];
       return { Sociedad: r.soc, CUIT: r.cuit, Impuesto: r.impuesto, Período: r.periodo.slice(4, 6) !== '00' ? r.periodo.slice(4, 6) + '/' + r.periodo.slice(0, 4) : r.periodo.slice(0, 4),
         Concepto: r.concepto, Cuota: r.cuota, Importe: r.deuda, Vencimiento: fx(r.vto), 'Vto. estimado': r.estimado ? 'sí' : '', Situación: !r.vto || r.vto < h ? 'Vencido' : 'Por vencer',
-        'Estado pago': r.estado_pago || '', 'En el flujo': e && e.incluir ? 'sí' : '', 'Fecha en el flujo': e && e.incluir ? fx(e.fecha || (r.vto && r.vto >= h ? r.vto : h)) : '' }; });
+        'Estado pago': r.estado_pago || '', 'Pagado (app)': e && e.pagado ? 'sí, ' + String(e.pagado_por || '').split('@')[0] : '', 'En el flujo': e && e.incluir ? 'sí' : '', 'Fecha en el flujo': e && e.incluir ? fx(e.fecha || (r.vto && r.vto >= h ? r.vto : h)) : '' }; });
     const res = A.res.map((r) => ({ Sociedad: r.soc, CUIT: r.cuit, 'Deuda (ARCA)': Number(r.deuda || 0), 'Saldo técnico': Number(r.saldo_tecnico || 0), 'Saldo libre disp.': Number(r.sld || 0), 'Otros créditos': Number(r.otros_creditos || 0), Leído: r.leido ? fx(String(r.leido).slice(0, 10)) : '',
       Nota: r.soc === 'TF' ? 'Tesorería solo paga SICORE' : '' }));
     const pl = (A.cuotas || []).map((c) => { const e = A.elec[c.clave];
@@ -700,7 +715,7 @@
     const nuevo = { ...prev, ...cambios, clave, usuario: T.usuario(), actualizado: new Date().toISOString() };
     const { error } = await sb.from('arca_flujo').upsert(nuevo);
     if (error) { aviso('No se pudo guardar: ' + error.message, true); return; }
-    F.arca.elec[clave] = nuevo; refrescar();
+    F.arca.elec[clave] = nuevo; repartir(F.arca); refrescar();
   }
 
   function refrescar() {
@@ -725,6 +740,10 @@
   document.addEventListener('click', (e) => {
     const ti = e.target.closest('[data-imp]'); if (ti) { filtroImp = ti.dataset.imp; pintarImpuestos(); return; }
     const tp = e.target.closest('[data-plv]'); if (tp) { vistaPlan = tp.dataset.plv; pintarImpuestos(); return; }
+    const pa = e.target.closest('[data-arca-pag],[data-arca-nopag]');
+    if (pa && F && F.arca) { const si = !!pa.dataset.arcaPag, cl = pa.dataset.arcaPag || pa.dataset.arcaNopag;
+      guardarArca(cl, si ? { pagado: true, incluir: false, pagado_por: T.usuario(), pagado_en: new Date().toISOString() } : { pagado: false, pagado_por: null, pagado_en: null });
+      aviso(si ? 'Marcado como pagado (para todos). Sale de la deuda y del flujo.' : 'Vuelve a contar como deuda.', true); return; }
     const t = e.target.closest('[data-fl]'); if (!t) return;
     const [k, v] = t.dataset.fl.split(/:(.*)/s);
     if (k === 'arcaAct') { T.actualizar('ARCA'); return; }

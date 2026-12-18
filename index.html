@@ -213,7 +213,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 .br .bar.n{background:#ef6b6b}.br .bar.p{background:#4fd08a}
 .fl-d.dd{grid-template-columns:1fr auto auto;gap:16px;padding:7px 16px;border-top:1px solid var(--line);font-size:13px;color:var(--ink)}
 @media(max-width:600px){.mn-grid.g3{grid-template-columns:1fr 1fr}.per-nav{margin-left:0;width:100%;justify-content:space-between}}
-.ar-r{display:grid;grid-template-columns:1fr auto auto auto;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line);font-size:12px}
+.ar-r{display:grid;grid-template-columns:1fr auto auto auto auto;gap:8px;align-items:center;padding:7px 0;border-bottom:1px solid var(--line);font-size:12px}
 .ar-r.inc{background:rgba(242,178,51,.08)}
 .ar-inc{display:flex;gap:4px;align-items:center;color:var(--mut);font-size:12px}
 @media(max-width:600px){.ar-r{grid-template-columns:1fr auto}}
@@ -281,7 +281,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 <script>
 {
 // versión: si en el servidor hay una más nueva, la app se recarga sola (el celu a veces guarda la vieja)
-const VERSION = '2026-12-18-0845';
+const VERSION = '2026-12-18-0900';
 const revisarVersion = () => fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.ok ? r.text() : '').then((v) => { v = v.trim();
   if (/access_token|error_description/.test(location.hash)) return; // volviendo del mail de confirmación: no recargar (se perdería el ingreso)
   if (v && v !== VERSION && sessionStorage.getItem('recargado') !== v) { sessionStorage.setItem('recargado', v); location.replace(location.pathname + '?v=' + v + location.hash); } }).catch(() => {});
