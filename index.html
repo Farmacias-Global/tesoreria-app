@@ -292,7 +292,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 <script>
 {
 // versión: si en el servidor hay una más nueva, la app se recarga sola (el celu a veces guarda la vieja)
-const VERSION = '2026-12-18-1700';
+const VERSION = '2026-12-18-1645';
 const revisarVersion = () => fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.ok ? r.text() : '').then((v) => { v = v.trim();
   if (/access_token|error_description/.test(location.hash)) return; // volviendo del mail de confirmación: no recargar (se perdería el ingreso)
   if (v && v !== VERSION && sessionStorage.getItem('recargado') !== v) { sessionStorage.setItem('recargado', v); location.replace(location.pathname + '?v=' + v + location.hash); } }).catch(() => {});
@@ -946,6 +946,29 @@ main .banco{break-inside:avoid;margin-bottom:12px}
 main>.vacio{column-span:all}
 }
 @media(min-width:1500px){main{column-count:3;max-width:1700px}header>*,.top,.cab2{max-width:1650px}}
+
+/* 18/12 Carla: celular más cómodo — nada encimado, pestañas deslizables, encabezado que no tapa la pantalla */
+.vistas,.fl-tabs{overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.vistas::-webkit-scrollbar,.fl-tabs::-webkit-scrollbar{display:none}
+.fl-tabs{flex-wrap:nowrap}.fl-tabs button{flex:0 0 auto;white-space:nowrap}
+@media(max-width:600px){
+  header{position:relative;padding:calc(env(safe-area-inset-top) + 8px) 12px 10px}
+  .logo img{height:34px;margin:-4px 0}.area{display:none}
+  .top{gap:4px}.top>div:last-child,.top{flex-wrap:wrap}
+  .salir{font-size:13px;padding:6px 7px}
+  #btnIA{background:var(--azul);color:#fff;border-radius:999px;padding:6px 12px}
+  .vistas{gap:2px}.vistas button{flex:0 0 auto;white-space:nowrap;padding:8px 12px}
+  .mn-grid b{font-size:17px}.mn-big{font-size:34px}
+  .mn-grid.g3{grid-template-columns:1fr 1fr}
+  .pan-s{flex-direction:column;gap:6px}.pan-n{text-align:left;display:flex;align-items:center;gap:10px;flex-wrap:wrap}.pan-n b{font-size:16px}
+  .fl-it{grid-template-columns:1fr auto;row-gap:6px}.fl-it .fl-itx{grid-column:1/-1}
+  .fl-it input[type=date]{max-width:150px}
+  .gley{gap:8px;font-size:11px}
+  .mn-g summary{gap:8px}.mn-g summary span{min-width:0}
+  .selbar .big{font-size:19px}
+  .pr-t{font-size:12px}.pr-t th,.pr-t td{padding:6px 5px}
+  .hoja .panel{max-height:92dvh}
+}
 </style>
 </body>
 </html>

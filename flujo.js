@@ -668,7 +668,7 @@
     const tot = {}, grid = {};
     for (const { it, f } of xs) { const b = (bancoDe(it) || {}).banco || 'Sin dato', k = per(f); tot[b] = (tot[b] || 0) + it.monto; ((grid[k] = grid[k] || {})[b] = (grid[k][b] || 0) + it.monto); }
     const bs = Object.keys(tot).sort((a, b) => (a === 'Sin dato') - (b === 'Sin dato') || tot[a] - tot[b]);
-    const cols = `grid-template-columns:1.1fr repeat(${bs.length + 1},1fr)`;
+    const cols = `grid-template-columns:1.1fr repeat(${bs.length + 1},1fr);min-width:${Math.max(520, (bs.length + 2) * 88)}px`;
     let html = bloqueSemana() + `<div class="fl-ops"><button class="chip2" data-fl="modo:dias" aria-pressed="${vista.modo === 'dias'}">Por día</button><button class="chip2" data-fl="modo:semanas" aria-pressed="${vista.modo === 'semanas'}">Por semana</button><button class="chip2" data-fl="modo:meses" aria-pressed="${vista.modo === 'meses'}">Por mes</button></div>
       <div class="fl-meta">Cheques de financiación pendientes que vencen en los próximos 180 días, según el banco donde se vendieron.${tot['Sin dato'] ? ' "Sin dato": el cheque no figura en la planilla de venta.' : ''}</div>
       <div class="fl-bt"><div class="fl-bh" style="${cols}"><span>${vista.modo === 'dias' ? 'Día' : vista.modo === 'meses' ? 'Mes' : 'Semana'}</span>${bs.map((b) => `<span>${esc(b)}</span>`).join('')}<span>Total</span></div>`;

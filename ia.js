@@ -4,9 +4,12 @@
   const T = window.TES; if (!T) return;
   const $ = T.$, esc = T.esc;
   const css = document.createElement('style');
-  css.textContent = `.ia-fondo{position:fixed;inset:0;background:rgba(3,10,16,.6);z-index:60;display:flex;justify-content:flex-end}
-  .ia{width:min(520px,100%);height:100%;background:#0b1d2a;border-left:1px solid var(--line);display:flex;flex-direction:column}
-  .ia h2{margin:0;padding:16px 18px;font-size:18px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line)}
+  css.textContent = `.ia-fondo{position:fixed;inset:0;background:rgba(3,10,16,.6);z-index:1000;display:flex;justify-content:flex-end}
+  .ia{width:min(520px,100%);height:100%;height:100dvh;background:#0b1d2a;border-left:1px solid var(--line);display:flex;flex-direction:column}
+  .ia h2{margin:0;padding:calc(env(safe-area-inset-top) + 12px) 14px 12px 18px;font-size:18px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line)}
+  .ia-x{width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:#12384d;color:#fff;font-size:20px;line-height:1;cursor:pointer}
+  @media(max-width:600px){.ia-fondo{align-items:flex-end}.ia{width:100%;height:88vh;height:88dvh;border-left:0;border-top:1px solid var(--line);border-radius:18px 18px 0 0}
+    .ia h2{padding-top:12px}.ia form{padding-bottom:calc(env(safe-area-inset-bottom) + 10px)}.ia-m{max-width:100%}}
   .ia-msgs{flex:1;overflow:auto;padding:14px 18px;display:flex;flex-direction:column;gap:10px}
   .ia-m{padding:10px 12px;border-radius:12px;line-height:1.45;font-size:14px;white-space:pre-wrap;max-width:92%}
   .ia-m.yo{align-self:flex-end;background:#12384d}.ia-m.ia-r{align-self:flex-start;background:#0f2a3b;border:1px solid var(--line)}
@@ -32,12 +35,17 @@
 
   function abrir() {
     const f = document.createElement('div'); f.className = 'ia-fondo';
-    f.innerHTML = `<div class="ia" role="dialog" aria-label="Preguntar a la IA"><h2>Preguntar <button class="lnk" data-cerrar>Cerrar</button></h2>
+    f.innerHTML = `<div class="ia" role="dialog" aria-label="Preguntar a la IA"><h2>Preguntar <button class="ia-x" type="button" data-cerrar aria-label="Cerrar">✕</button></h2>
       <div class="ia-msgs" id="iaMsgs"></div>
       <small class="n">La IA contesta con los datos de la app (bancos, Cash, impuestos, ECHEQ). No cambia nada. Puede equivocarse: los números importantes, confirmalos en la pantalla.</small>
       <form id="iaF"><textarea id="iaQ" placeholder="Escribí tu pregunta…" aria-label="Pregunta"></textarea><button class="btn pri" type="submit">Enviar</button></form></div>`;
     document.body.appendChild(f);
-    f.addEventListener('click', (e) => { if (e.target === f || e.target.dataset.cerrar !== undefined) f.remove(); });
+    // se cierra con la ✕, tocando afuera, con "atrás" del celu o con Esc
+    let cerrado = false;
+    const cerrar = (desdeAtras) => { if (cerrado) return; cerrado = true; f.remove(); removeEventListener('popstate', alAtras); removeEventListener('keydown', alEsc); if (!desdeAtras && history.state && history.state.ia) history.back(); };
+    const alAtras = () => cerrar(true), alEsc = (e) => { if (e.key === 'Escape') cerrar(); };
+    history.pushState({ ia: 1 }, ''); addEventListener('popstate', alAtras); addEventListener('keydown', alEsc);
+    f.addEventListener('click', (e) => { if (e.target === f || e.target.closest('[data-cerrar]')) cerrar(); });
     const msgs = f.querySelector('#iaMsgs'), q = f.querySelector('#iaQ');
     const pintar = () => {
       msgs.innerHTML = historia.length ? historia.map((m) => `<div class="ia-m ${m.rol === 'user' ? 'yo' : 'ia-r'} ${m.err ? 'err' : ''}">${formato(m.texto)}</div>`).join('')
@@ -60,7 +68,7 @@
     }
     f.querySelector('#iaF').addEventListener('submit', (e) => { e.preventDefault(); enviar(); });
     q.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); enviar(); } });
-    pintar(); q.focus();
+    pintar(); if (innerWidth > 600) q.focus();
   }
 
   function mostrarBoton() {
