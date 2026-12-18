@@ -157,6 +157,28 @@
       F.debitados = await todo('cheques_debitados', (q) => q.select('*').gte('debito_fecha', sumar(lunes(hoy()), -7)).order('debito_fecha', { ascending: false }));
     } catch (e) { F.debitados = []; }
   }
+  // 18/12 Carla: vencimientos de financiación de la semana por banco donde se vendieron (fuente: NO TILDADOS),
+  // con lo ya debitado y lo pendiente — para saber cuánto volver a vender en cada banco. Queda aunque ya se hayan pagado.
+  const FS = { sem: 0, datos: {}, cargando: {} };
+  function bloqueSemana() {
+    const d1 = sumar(lunes(hoy()), 7 * FS.sem), d2 = sumar(d1, 6), k = d1;
+    if (!FS.datos[k] && !FS.cargando[k]) { FS.cargando[k] = true;
+      sb.rpc('financ_semana', { desde: d1, hasta: d2 }).then(({ data, error }) => { FS.datos[k] = error ? { error: error.message } : data || []; FS.cargando[k] = false; if (vista.tab === 'banco') refrescar(); }); }
+    const sel = `<div class="fl-ops"><span>Vencimientos de financiación</span>${[[-1, 'Semana anterior'], [0, 'Esta semana'], [1, 'Próxima']].map(([n, l]) => `<button class="chip2" data-fl="fsem:${n}" aria-pressed="${FS.sem === n}">${l}</button>`).join('')}<span class="fl-meta">${dd(d1)} al ${dd(d2)}</span></div>`;
+    const xs = FS.datos[k];
+    if (!xs) return sel + '<div class="vacio">Buscando…</div>';
+    if (xs.error) return sel + `<div class="vacio">No se pudo leer (${esc(xs.error)}).</div>`;
+    if (!xs.length) return sel + '<div class="mn-n">No hay cheques de financiación en NO TILDADOS que venzan esa semana.</div>';
+    const g = {}; for (const x of xs) (g[x.banco_venta || 'Sin dato'] = g[x.banco_venta || 'Sin dato'] || []).push(x);
+    const T_ = (a) => a.reduce((t, x) => t + Number(x.monto), 0), tot = T_(xs), deb = T_(xs.filter((x) => x.debito_fecha));
+    let html = sel + `<div class="mn-card"><div class="mn-l">Por banco donde se vendieron · millones $</div>
+      <div class="mn-grid g3"><div><small>Vencen</small><b class="num neg">${millones(-tot)}</b><small>${xs.length} cheques</small></div><div><small>Ya debitado</small><b class="num">${millones(-deb)}</b></div><div><small>Falta debitar</small><b class="num neg">${millones(-(tot - deb))}</b></div></div>
+      <div class="fs-t">${Object.entries(g).sort((a, b) => T_(b[1]) - T_(a[1])).map(([b, ds]) => { const db = T_(ds.filter((x) => x.debito_fecha)), id = 'fs:' + k + ':' + b;
+        return `<details class="mn-g" data-g="${esc(id)}" ${abiertosMn.has(id) ? 'open' : ''}><summary><span><b>${esc(b)}</b> <small>(${ds.length}) · debitado ${millones(db)}${T_(ds) - db > 1 ? ` · <b class="neg">falta ${millones(T_(ds) - db)}</b>` : ' · ✓ todo'}</small></span><b class="num neg">${millones(-T_(ds))}</b></summary>
+          <div class="mn-its">${ds.sort((a, b) => a.pago.localeCompare(b.pago) || b.monto - a.monto).map((x) => `<div class="fl-it"><div class="fl-itx"><b>${esc(x.proveedor || '')}</b><small>cheque ${esc(x.cheque)} · emite ${esc(x.soc || '')} · vence ${nomDia(x.pago)} ${dd(x.pago)} · ${x.debito_fecha ? `<span class="pos">debitado ${dd(x.debito_fecha)} en ${esc(x.debito_cta)}</span>` : '<span class="esp">sin débito todavía</span>'}</small></div><span class="num neg">${$$(-Number(x.monto), 0)}</span></div>`).join('')}</div></details>`; }).join('')}</div>
+      <div class="mn-src">Fuente: NO TILDADOS (tipo FINANCIACIÓN) + banco de la planilla de venta o de lo registrado en la app. "Debitado" se busca en los movimientos de la sociedad que emite.</div></div>`;
+    return html;
+  }
   function bloqueDebitados() {
     const xs = (F.debitados || []).map((d) => ({ ...d, banco_venta: d.banco_venta || (F.venta && F.venta.porCheque[d.cheque]) || null }));
     if (!xs.length) return '';
@@ -667,7 +689,7 @@
     for (const { it, f } of xs) { const b = (bancoDe(it) || {}).banco || 'Sin dato', k = per(f); tot[b] = (tot[b] || 0) + it.monto; ((grid[k] = grid[k] || {})[b] = (grid[k][b] || 0) + it.monto); }
     const bs = Object.keys(tot).sort((a, b) => (a === 'Sin dato') - (b === 'Sin dato') || tot[a] - tot[b]);
     const cols = `grid-template-columns:1.1fr repeat(${bs.length + 1},1fr)`;
-    let html = bloqueDebitados() + `<div class="fl-ops"><button class="chip2" data-fl="modo:dias" aria-pressed="${vista.modo === 'dias'}">Por día</button><button class="chip2" data-fl="modo:semanas" aria-pressed="${vista.modo === 'semanas'}">Por semana</button><button class="chip2" data-fl="modo:meses" aria-pressed="${vista.modo === 'meses'}">Por mes</button></div>
+    let html = bloqueSemana() + `<div class="fl-ops"><button class="chip2" data-fl="modo:dias" aria-pressed="${vista.modo === 'dias'}">Por día</button><button class="chip2" data-fl="modo:semanas" aria-pressed="${vista.modo === 'semanas'}">Por semana</button><button class="chip2" data-fl="modo:meses" aria-pressed="${vista.modo === 'meses'}">Por mes</button></div>
       <div class="fl-meta">Cheques de financiación pendientes que vencen en los próximos 180 días, según el banco donde se vendieron.${tot['Sin dato'] ? ' "Sin dato": el cheque no figura en la planilla de venta.' : ''}</div>
       <div class="fl-bt"><div class="fl-bh" style="${cols}"><span>${vista.modo === 'dias' ? 'Día' : vista.modo === 'meses' ? 'Mes' : 'Semana'}</span>${bs.map((b) => `<span>${esc(b)}</span>`).join('')}<span>Total</span></div>`;
     for (const k of Object.keys(grid).sort()) {
@@ -965,6 +987,7 @@
     else if (k === 'tab') { vista.tab = v; refrescar(); }
     else if (k === 'versem') { vista.tab = 'res'; vista.per = 'semana'; vista.ref = v; refrescar(); }
     else if (k === 'prd') { PR.dias = Number(v); refrescar(); }
+    else if (k === 'fsem') { FS.sem = Number(v); refrescar(); }
     else if (k === 'prp') { PR.por = v; refrescar(); }
     else if (k === 'prx') { T.bajarExcel(`Proyectado_vs_real_${hoy().split('-').reverse().join('')}.xlsx`, [['Proyectado vs real', PR.datos.map((d) => ({ Fecha: T.comoFecha(d.fecha), 'Ingreso proyectado': d.proy, 'Ingreso real': d.ent, Diferencia: d.ent - d.proy, 'Financiación real': d.fin, 'Salidas reales': d.sal, 'Neto real': d.ent + d.fin + d.sal })), [11, 16, 16, 16, 16, 16, 16]]]); }
     else if (k === 'arr') { vista.arranque = v; refrescar(); }
