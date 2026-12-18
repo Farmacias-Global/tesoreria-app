@@ -292,7 +292,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 <script>
 {
 // versión: si en el servidor hay una más nueva, la app se recarga sola (el celu a veces guarda la vieja)
-const VERSION = '2026-12-18-1500';
+const VERSION = '2026-12-18-1505';
 const revisarVersion = () => fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.ok ? r.text() : '').then((v) => { v = v.trim();
   if (/access_token|error_description/.test(location.hash)) return; // volviendo del mail de confirmación: no recargar (se perdería el ingreso)
   if (v && v !== VERSION && sessionStorage.getItem('recargado') !== v) { sessionStorage.setItem('recargado', v); location.replace(location.pathname + '?v=' + v + location.hash); } }).catch(() => {});
@@ -462,11 +462,11 @@ const guardarTild = () => { try { localStorage.setItem('tildadas', JSON.stringif
 function pintarSel() {
   const bar = $('selBar'); if (!bar) return;
   const sel = [...tildadas].filter((k) => dispActual[k]);
-  if (!sel.length) { bar.hidden = true; return; }
+  // 18/12 Carla: la barra queda siempre a la vista; sin cuentas tildadas muestra $ 0
   const t = sel.reduce((a, k) => a + Number(dispActual[k].disp || 0), 0);
   bar.hidden = false;
-  bar.innerHTML = `<div><div class="lbl">Suma de ${sel.length} cuenta${sel.length > 1 ? 's' : ''} tildada${sel.length > 1 ? 's' : ''}</div><div class="big num ${t < 0 ? 'neg' : ''}">$ ${$$(t, 0)}</div></div><button class="btn sec" id="selLimpiar" type="button">Destildar todo</button>`;
-  $('selLimpiar').onclick = () => { tildadas.clear(); guardarTild(); document.querySelectorAll('input.sel').forEach((i) => { i.checked = false; i.closest('.dsoc').classList.remove('tild'); }); pintarSel(); };
+  bar.innerHTML = `<div><div class="lbl">${sel.length ? `Suma de ${sel.length} cuenta${sel.length > 1 ? 's' : ''} tildada${sel.length > 1 ? 's' : ''}` : 'Tildá cuentas para sumarlas'}</div><div class="big num ${t < 0 ? 'neg' : ''}">$ ${$$(t, 0)}</div></div><button class="btn sec" id="selLimpiar" type="button" ${sel.length ? '' : 'disabled'}>Destildar todo</button>`;
+  $('selLimpiar').onclick = (e) => { e.stopPropagation(); tildadas.clear(); guardarTild(); document.querySelectorAll('input.sel').forEach((i) => { i.checked = false; i.closest('.dsoc').classList.remove('tild'); }); pintarSel(); };
 }
 document.addEventListener('change', (e) => {
   const i = e.target; if (!i.matches || !i.matches('input.sel')) return;
