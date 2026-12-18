@@ -354,7 +354,7 @@
       }
       html += '</div><div class="nota">Igual que el Cash: Facturado y Presupuestado no descuentan salvo que los tildes. Los compromisos vencidos se cuentan hoy. Tocá un día para ver y mover sus pagos.</div>';
     } else if (vista.tab === 'res') html += resumen(c);
-    else if (vista.tab === 'pan') html += panorama(c);
+    else if (vista.tab === 'pan') html += panorama();
     else if (vista.tab === 'pvr') html += proyReal();
     else if (vista.tab === 'banco') html += financPorBanco();
     else html += compromisos();
@@ -483,83 +483,86 @@
   let colchon = (() => { try { return Number(localStorage.getItem('fl_colchon') || 0); } catch (e) { return 0; } })(); // millones
   const lunesDe = (f) => { const x = new Date(f + 'T12:00:00'); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return isoDia(x); };
   const etiq = (it) => (it.col === 'E' ? titulo(it.rubro || 'Otros') : it.col === 'G' ? 'Cheques · ' + titulo(it.rubro || 'Otros') : COLS[it.col].n);
+  // 18/12 Carla: el criterio es que ALCANCE usando el 100% del descubierto, e ir bajándolo de a poco.
+  // Por eso el Panorama arranca siempre del DISPONIBLE (saldo + acuerdos) y el piso sube con la meta de baja por mes.
+  let baja = (() => { try { return Number(localStorage.getItem('fl_baja') || 0); } catch (e) { return 0; } })(); // millones por mes
+  const meses = (f) => Math.max(0, (new Date(f + 'T12:00:00') - new Date(hoy() + 'T12:00:00')) / 864e5 / 30.44);
+  const pisoDe = (f) => (colchon + baja * meses(f)) * 1e6; // el disponible no debería bajar de esto ese día
   function semanasDe(c) {
     const sem = {}; let prev = c.ini;
     for (const r of c.filas) {
-      const k = lunesDe(r.fecha), w = sem[k] = sem[k] || { d1: k, d2: r.fecha, ini: prev, ent: 0, fin_: 0, sal: 0, min: Infinity, fmin: null, fin: prev };
+      const k = lunesDe(r.fecha), w = sem[k] = sem[k] || { d1: k, d2: r.fecha, ini: prev, ent: 0, sal: 0, min: Infinity, fmin: null, fin: prev, falta: 0, fpeor: null, falta0: 0 };
       const ent = r.ing + Math.max(r.financ, 0); w.ent += ent; w.sal += r.neto - ent; w.d2 = r.fecha;
-      if (r.saldo < w.min) { w.min = r.saldo; w.fmin = r.fecha; } w.fin = r.saldo; prev = r.saldo;
+      if (r.saldo < w.min) { w.min = r.saldo; w.fmin = r.fecha; }
+      const f = pisoDe(r.fecha) - r.saldo; if (f > w.falta) { w.falta = f; w.fpeor = r.fecha; }
+      if (-r.saldo > w.falta0) w.falta0 = -r.saldo; // lo que falta aun usando todo el descubierto
+      w.fin = r.saldo; prev = r.saldo;
     }
-    return Object.values(sem).sort((a, b) => a.d1.localeCompare(b.d1)).slice(0, 26);
+    return Object.values(sem).sort((a, b) => a.d1.localeCompare(b.d1)).slice(0, 26).map((w) => ({ ...w, piso: pisoDe(w.d2), mala: w.falta > 0, sinDesc: w.falta0 > 0 }));
   }
-  function graficoSem(ws, umbral) {
+  function graficoSem(ws) {
     if (!ws.length) return '';
     const W = 720, H = 230, PL = 46, PB = 18, PT = 8, bw = (W - PL) / ws.length;
-    const vals = ws.flatMap((w) => [w.ent, w.sal, w.min, w.fin, w.ini]).concat([0, umbral]);
+    const vals = ws.flatMap((w) => [w.ent, w.sal, w.min, w.fin, w.ini, w.piso]).concat([0]);
     const mx = Math.max(...vals), mn = Math.min(...vals), rg = mx - mn || 1;
     const y = (v) => PT + ((mx - v) / rg) * (H - PT - PB), x0 = (i) => PL + i * bw;
     const Mm = (v) => (v / 1e6).toLocaleString('es-AR', { maximumFractionDigits: 0 });
     const ticks = [mx, 0, mn].filter((v, i, a) => a.indexOf(v) === i);
     let g = '';
-    ws.forEach((w, i) => { if (w.min < umbral) g += `<rect x="${x0(i)}" y="${PT}" width="${bw}" height="${H - PT - PB}" class="gs-mal"><title>Semana del ${dd(w.d1)}: saldo mínimo ${Mm(w.min)} M el ${dd(w.fmin)}</title></rect>`; });
+    ws.forEach((w, i) => { if (w.mala) g += `<rect x="${x0(i)}" y="${PT}" width="${bw}" height="${H - PT - PB}" class="${w.sinDesc ? 'gs-mal' : 'gs-plan'}"><title>Semana del ${dd(w.d1)}: ${w.sinDesc ? 'no alcanza ni con todo el descubierto' : 'no cumple la meta de baja'} (faltan ${Mm(w.falta)} M)</title></rect>`; });
     g += ticks.map((v) => `<line x1="${PL}" x2="${W}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" class="${v === 0 ? 'g0' : 'gg'}"/><text x="${PL - 4}" y="${(y(v) + 3).toFixed(1)}" class="gm" text-anchor="end">${Mm(v)}</text>`).join('');
-    if (umbral) g += `<line x1="${PL}" x2="${W}" y1="${y(umbral).toFixed(1)}" y2="${y(umbral).toFixed(1)}" class="gu"/>`;
+    if (ws.some((w) => w.piso)) g += `<polyline points="${ws.map((w, i) => `${(x0(i) + bw / 2).toFixed(1)},${y(w.piso).toFixed(1)}`).join(' ')}" class="gu"/>`;
     ws.forEach((w, i) => {
       const bx = x0(i) + bw * 0.18, bwi = bw * 0.3;
       g += `<rect x="${bx.toFixed(1)}" y="${y(w.ent).toFixed(1)}" width="${bwi.toFixed(1)}" height="${(y(0) - y(w.ent)).toFixed(1)}" class="gb-ent"><title>Semana del ${dd(w.d1)} · entradas ${Mm(w.ent)} M</title></rect>`;
       g += `<rect x="${(bx + bwi + 1).toFixed(1)}" y="${y(0).toFixed(1)}" width="${bwi.toFixed(1)}" height="${(y(w.sal) - y(0)).toFixed(1)}" class="gb-sal"><title>Semana del ${dd(w.d1)} · salidas ${Mm(w.sal)} M</title></rect>`;
     });
-    const pts = ws.map((w, i) => `${(x0(i) + bw / 2).toFixed(1)},${y(w.fin).toFixed(1)}`).join(' ');
-    g += `<polyline points="${pts}" class="gl"/>` + ws.map((w, i) => `<circle cx="${(x0(i) + bw / 2).toFixed(1)}" cy="${y(w.fin).toFixed(1)}" r="2.5" class="${w.fin < umbral ? 'gp-mal' : 'gp'}"><title>Saldo al ${dd(w.d2)}: ${Mm(w.fin)} M</title></circle>`).join('');
+    g += `<polyline points="${ws.map((w, i) => `${(x0(i) + bw / 2).toFixed(1)},${y(w.fin).toFixed(1)}`).join(' ')}" class="gl"/>` + ws.map((w, i) => `<circle cx="${(x0(i) + bw / 2).toFixed(1)}" cy="${y(w.fin).toFixed(1)}" r="2.5" class="${w.fin < w.piso ? 'gp-mal' : 'gp'}"><title>Disponible al ${dd(w.d2)}: ${Mm(w.fin)} M</title></circle>`).join('');
     let ant = ''; ws.forEach((w, i) => { const m = w.d1.slice(5, 7); if (m !== ant) { ant = m; g += `<text x="${x0(i).toFixed(0)}" y="${H - 4}" class="gm">${['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'][+m - 1]}</text>`; } });
-    return `<svg class="graf gsem" viewBox="0 0 ${W} ${H}" role="img" aria-label="Entradas, salidas y saldo por semana">${g}</svg>
-      <div class="gley"><span><i class="c-ent"></i>Entradas</span><span><i class="c-sal"></i>Salidas</span><span><i class="c-sdo"></i>Saldo al cierre de la semana</span><span><i class="c-mal"></i>Semana que necesita fondos</span></div>`;
+    return `<svg class="graf gsem" viewBox="0 0 ${W} ${H}" role="img" aria-label="Entradas, salidas y disponible por semana">${g}</svg>
+      <div class="gley"><span><i class="c-ent"></i>Entradas</span><span><i class="c-sal"></i>Salidas</span><span><i class="c-sdo"></i>Disponible al cierre (saldo + descubierto)</span>${baja || colchon ? '<span><i class="c-piso"></i>Piso de la meta</span>' : ''}<span><i class="c-mal"></i>No alcanza ni con todo el descubierto</span>${baja || colchon ? '<span><i class="c-plan"></i>No cumple la meta</span>' : ''}</div>`;
   }
-  function panorama(c) {
-    const umbral = colchon * 1e6, ws = semanasDe(c), malas = ws.filter((w) => w.min < umbral);
+  function panorama() {
+    const prev = vista.arranque; vista.arranque = 'disp'; const c = calcular(); vista.arranque = prev;
+    const ws = semanasDe(c), malas = ws.filter((w) => w.mala), sinDesc = ws.filter((w) => w.sinDesc);
+    const tt = T.totales(), acu = Math.max(0, tt.disp - tt.saldo), libres = T.acuerdosLibres().reduce((t, a) => t + a.libre, 0), uso = Math.max(0, acu - libres);
     const peor = ws.reduce((m, w) => (w.min < m.min ? w : m), ws[0] || { min: c.ini, fmin: hoy() });
-    const primera = malas[0];
-    // acuerdos = disponible − saldo. Con el saldo como arranque, se muestra cuántas semanas cubrirían los acuerdos.
-    const tt = T.totales(), acu = Math.max(0, tt.disp - tt.saldo);
-    const cubren = vista.arranque === 'saldo' && acu ? malas.filter((w) => w.min + acu >= umbral).length : 0;
-    let html = `<div class="fl-ops"><span>Arranca con</span><button class="chip2" data-fl="arr:saldo" aria-pressed="${vista.arranque === 'saldo'}">Saldo bancos</button><button class="chip2" data-fl="arr:disp" aria-pressed="${vista.arranque === 'disp'}">Disponible (con acuerdos)</button></div>
-      <div class="mn-card"><div class="mn-l">Próximas 26 semanas · millones $ · arranca con ${vista.arranque === 'disp' ? 'el disponible (saldo + acuerdos)' : 'el saldo de los bancos'}</div>
+    const f6 = ws.length ? ws[ws.length - 1].d2 : hoy(), usoMeta = Math.max(0, uso - baja * 1e6 * meses(f6));
+    let html = `<div class="mn-card"><div class="mn-l">Próximas 26 semanas · millones $ · disponible = saldo de los bancos + 100% de los acuerdos</div>
       <div class="mn-grid g3">
-        <div><small>Saldo mínimo</small><b class="num ${peor.min < 0 ? 'neg' : 'pos'}">${M(peor.min)}</b><small>el ${dd(peor.fmin)}</small></div>
-        <div><small>Semanas a cubrir</small><b class="num ${malas.length ? 'neg' : 'pos'}">${malas.length}</b><small>${primera ? 'la primera: ' + dd(primera.d1) : 'ninguna'}</small></div>
-        <div><small>Fondos a conseguir (pico)</small><b class="num ${malas.length ? 'neg' : 'pos'}">${malas.length ? M(Math.max(...malas.map((w) => umbral - w.min))) : '0'}</b><small>para no bajar de ${M(umbral)}</small></div>
+        <div><small>Descubierto en uso hoy</small><b class="num ${uso ? 'neg' : 'pos'}">${M(uso)}</b><small>de ${M(acu)} de acuerdos (${acu ? Math.round((uso / acu) * 100) : 0}%)</small></div>
+        <div><small>No alcanza ni con todo el descubierto</small><b class="num ${sinDesc.length ? 'neg' : 'pos'}">${sinDesc.length} sem.</b><small>${sinDesc.length ? `la primera: ${dd(sinDesc[0].d1)} · pico ${M(Math.max(...sinDesc.map((w) => w.falta0)))}` : 'alcanza todas las semanas'}</small></div>
+        <div><small>Disponible mínimo</small><b class="num ${peor.min < 0 ? 'neg' : 'pos'}">${M(peor.min)}</b><small>el ${dd(peor.fmin)}</small></div>
       </div>
-      ${vista.arranque === 'saldo' && acu ? `<div class="mn-ap"><span>Acuerdos disponibles hoy: ${M(acu)} M</span><span>${malas.length ? (cubren === malas.length ? 'cubren todas las semanas en rojo' : `cubren ${cubren} de ${malas.length} semanas en rojo`) : 'no hacen falta'}</span></div>` : ''}
-      ${vista.arranque === 'disp' ? '<div class="mn-ap"><span>Ojo: con el disponible, lo que se cubre usando acuerdos no aparece en rojo.</span></div>' : ''}
-      ${graficoSem(ws, umbral)}
-      <div class="fl-ops"><label>Saldo mínimo que quiero tener (millones) <input type="number" class="fl-q" style="width:110px" data-flcol="1" value="${colchon}" step="50"></label>
-        <span class="mn-src">Las semanas en rojo bajan de ese mínimo. Se recalcula con las fechas movidas y lo marcado como pagado.</span></div></div>`;
-    if (!malas.length) return html + `<div class="mn-nota">✓ Ninguna semana baja del mínimo en los próximos 6 meses.</div>`;
-    const acuLib = vista.arranque === 'saldo' ? T.acuerdosLibres() : [];
-    html += `<div class="mn-card"><div class="mn-l">Semanas que necesitan fondos · ordenadas por fecha</div>`;
+      ${graficoSem(ws)}
+      <div class="fl-ops"><label>Meta: bajar el descubierto (millones por mes) <input type="number" class="fl-q" style="width:110px" data-flbaja="1" value="${baja}" step="100" min="0"></label>
+        <label>Colchón mínimo (millones) <input type="number" class="fl-q" style="width:100px" data-flcol="1" value="${colchon}" step="50"></label></div>
+      <div class="mn-src">${baja ? `Con la meta, el uso del descubierto tendría que bajar de ${M(uso)} hoy a ${M(usoMeta)} al ${dd(f6)}: el disponible tiene que quedar cada día por encima de la línea punteada. ${malas.length} semana${malas.length === 1 ? '' : 's'} no la cumple${malas.length === 1 ? '' : 'n'}.` : 'Cargá cuánto querés bajar el descubierto por mes y te marca qué semanas no cumplen esa meta (y cuánto falta en cada una).'} Se recalcula con las fechas movidas y lo marcado como pagado o ignorado.</div></div>`;
+    if (!malas.length) return html + `<div class="mn-nota">✓ ${baja || colchon ? 'Todas las semanas cumplen la meta' : 'Alcanza todas las semanas usando el descubierto'} en los próximos 6 meses.</div>`;
+    html += `<div class="mn-card"><div class="mn-l">Semanas a resolver · ordenadas por fecha</div>`;
     for (const w of malas) {
-      const its = F.items.filter((it) => { const f = efectiva(it); return f >= w.d1 && f <= w.d2 && (COLS[it.col].saldo); });
+      const its = F.items.filter((it) => { const f = efectiva(it); return f >= w.d1 && f <= w.d2 && COLS[it.col].saldo; });
       const gr = agrupar(its, etiq);
       const tA = c.filas.filter((r) => r.fecha >= w.d1 && r.fecha <= w.d2).reduce((t, r) => t + (r.T || 0) + r.drogs + r.estimados, 0);
       const top = gr.slice(0, 3).map((g) => `${esc(g.lab)} ${M(g.v)}`).join(' · ');
-      html += `<div class="pan-s"><div><b>Semana del ${dd(w.d1)} al ${dd(w.d2)}</b>
-          <small>Saldo mínimo <b class="neg">${M(w.min)}</b> el ${nomDia(w.fmin)} ${dd(w.fmin)} · entran ${M(w.ent)} · salen ${M(w.sal)}</small>
+      html += `<div class="pan-s"><div><b>Semana del ${dd(w.d1)} al ${dd(w.d2)}</b> ${w.sinDesc ? '<span class="neg">· no alcanza ni con todo el descubierto</span>' : '<span class="esp">· no cumple la meta de baja</span>'}
+          <small>Disponible mínimo <b class="${w.min < 0 ? 'neg' : ''}">${M(w.min)}</b> el ${nomDia(w.fmin)} ${dd(w.fmin)} · piso de la meta ${M(pisoDe(w.fpeor))} · entran ${M(w.ent)} · salen ${M(w.sal)}</small>
           <small>Lo más grande: ${top || '—'}${tA ? ` · impuestos, droguerías y estimados ${M(tA)}` : ''}</small></div>
-        <div class="pan-n"><small>Faltan</small><b class="num neg">${M(umbral - w.min)}</b><button class="lnk" data-fl="versem:${w.d1}">Ver semana</button></div></div>
-        ${opciones(w, umbral - w.min, ws, umbral, acuLib)}`;
+        <div class="pan-n"><small>Faltan</small><b class="num neg">${M(w.falta)}</b>${w.sinDesc && w.falta0 < w.falta ? `<small>${M(w.falta0)} sin la meta</small>` : ''}<button class="lnk" data-fl="versem:${w.d1}">Ver semana</button></div></div>
+        ${opciones({ ...w, fmin: w.fpeor }, w.falta, ws)}`;
     }
-    return html + `<div class="mn-src">"Faltan" = lo que hay que conseguir (descuento de cheques, acuerdo, mover pagos) para que esa semana no baje del mínimo. Si se cubre una semana, las siguientes mejoran en lo mismo.</div></div>`;
+    return html + `<div class="mn-src">"Faltan" = lo que hay que conseguir (venta de cheques, mover pagos, más acuerdo) para que ese día el disponible no quede por debajo del piso. Si se cubre una semana, las siguientes mejoran en lo mismo: conviene resolver de a una, empezando por la primera.</div></div>`;
   }
-
   // 18/12: opciones para conseguir la plata de una semana en rojo, con lo que sabe la app
   // (acuerdos libres, venta de cheques con su fecha límite, pagos que se podrían correr). Son sugerencias: la decisión es de Tesorería.
   const FIJO = /IMPUEST|SUELD|CARGA|PRESTAM|AFIP|ARCA|IIBB|INGRESOS BRUTOS|SINDIC|\bART\b|SICORE|\bIVA\b|GANANC|SEGURO|VEP|AGUINALDO|SAC\b|LEASING|TARJETA/i;
-  function opciones(w, falta, ws, umbral, acuLib) {
+  function opciones(w, falta, ws) {
+    const acuLib = []; // el descubierto ya está usado al 100% en el disponible
     const habiles = F.dias.map((d) => d.fecha), h = hoy();
     const i = habiles.indexOf(w.fmin), lim = i >= 2 ? habiles[i - 2] : h;
     const fac = Number(F.carga.factor || 0.88), nominal = falta / fac;
     const libre = acuLib.reduce((t, a) => t + a.libre, 0);
-    const sig = ws.find((x) => x.d1 > w.d2 && x.min >= umbral);
+    const sig = ws.find((x) => x.d1 > w.d2 && !x.mala);
     const movibles = F.items.filter((it) => { const f = efectiva(it); return f >= h && f <= w.fmin && COLS[it.col].saldo && (it.col === 'J' || (it.col === 'E' && !FIJO.test((it.rubro || '') + ' ' + (it.proveedor || '')))); })
       .sort((a, b) => a.monto - b.monto).slice(0, 6);
     const flex = vista.fact ? F.items.filter((it) => it.col === 'L' && /FLEX/i.test(it.rigidez || '') && efectiva(it) >= h && efectiva(it) <= w.fmin).sort((a, b) => a.monto - b.monto).slice(0, 4) : [];
@@ -920,6 +923,7 @@
     if (t.id === 'fCash') { const f = t.files[0]; t.value = ''; if (f) subirCash(f); return; }
     if (t.id === 'fVenta') { const f = t.files[0]; t.value = ''; if (f) subirVenta(f); return; }
     if (t.dataset.arcaInc) { guardarArca(t.dataset.arcaInc, { incluir: t.checked }); return; }
+    if (t.dataset.flbaja) { baja = Math.max(0, Number(t.value || 0)); try { localStorage.setItem('fl_baja', String(baja)); } catch (x) {} refrescar(); return; }
     if (t.dataset.flcol) { colchon = Number(t.value || 0); try { localStorage.setItem('fl_colchon', String(colchon)); } catch (x) {} refrescar(); return; }
     if (t.dataset.arcaF && t.value) { guardarArca(t.dataset.arcaF, { fecha: t.value, incluir: true }); return; }
     if (!F || !F.carga) return;
