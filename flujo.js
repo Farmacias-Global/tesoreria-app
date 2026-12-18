@@ -163,24 +163,30 @@
     if (error) throw error;
     if (!cg.length) return { carga: null, arca: await cargarArca().catch(() => null) };
     const carga = cg[0];
-    const [dias, items, fechas, venta] = await Promise.all([
+    const [dias, items, fechas, venta, ign] = await Promise.all([
       todo('cash_dia', (q) => q.select('*').eq('carga_id', carga.id).order('fecha')),
       todo('cash_item', (q) => q.select('*').eq('carga_id', carga.id).order('n')),
       todo('cash_fecha', (q) => q.select('*')),
       todo('cheques_vendidos', (q) => q.select('cheque,banco,importe,fecha').order('id')).catch(() => []),
+      todo('cash_ignorado', (q) => q.select('*')).catch(() => []),
     ]);
     const arca = await cargarArca().catch(() => null);
     // cheques del Cash que ya se debitaron en el banco (los trae el robot): se dan por pagados
     const pg = await sb.rpc('cash_pagados'); const pag = {};
     for (const x of (pg.data || [])) pag[x.clave] = x;
-    const fx = Object.fromEntries(fechas.map((f) => [f.clave, f]));
+    // 18/12 Carla: lo que se cambia en la app manda sobre el Cash que se suba después.
+    // Los cheques se reconocen por sociedad + número (clave estable), aunque el Cash nuevo cambie la fecha o el importe.
+    const fxRaw = Object.fromEntries(fechas.map((f) => [f.clave, f])), igRaw = Object.fromEntries(ign.map((x) => [x.clave, x]));
+    const fx = {};
+    for (const i of items) { const r = fxRaw[estable(i)] || fxRaw[i.clave]; if (r) fx[i.clave] = r; }
     const v = { porCheque: {}, porImporte: {}, filas: venta.length };
     for (const r of venta) {
       if (r.cheque) v.porCheque[r.cheque] = r.banco;
       else if (r.importe != null && r.fecha) (v.porImporte[Number(r.importe).toFixed(2)] = v.porImporte[Number(r.importe).toFixed(2)] || []).push(r);
     }
     const todos = items.map((i) => ({ ...i, monto: Number(i.monto) }));
-    return { carga, dias, items: todos.filter((i) => !pag[i.clave]), pagados: todos.filter((i) => pag[i.clave]).map((i) => ({ ...i, pago: pag[i.clave] })), fx, venta: venta.length ? v : null, arca };
+    const ignDe = (i) => igRaw[estable(i)] || igRaw[i.clave];
+    return { carga, dias, items: todos.filter((i) => !pag[i.clave] && !ignDe(i)), ignorados: todos.filter((i) => !pag[i.clave] && ignDe(i)).map((i) => ({ ...i, ign: ignDe(i) })), pagados: todos.filter((i) => pag[i.clave]).map((i) => ({ ...i, pago: pag[i.clave] })), fx, venta: venta.length ? v : null, arca };
   }
 
   // ---------- Impuestos ARCA (14/12) ----------
@@ -228,6 +234,11 @@
   }
 
   // ---------- cálculo ----------
+  // clave estable de un cheque (no tildados F/G): sociedad + número. Si no tiene número, la clave del Cash.
+  function estable(it) {
+    const n = String(it.nro || '').replace(/\D/g, '').replace(/^0+/, '');
+    return (it.col === 'F' || it.col === 'G') && n.length >= 5 ? ['CH', String(it.soc || '').trim().toUpperCase(), n].join('|') : it.clave;
+  }
   function fechaDe(it) { return sim[it.clave] || (F.fx[it.clave] && F.fx[it.clave].fecha) || it.fecha; }
   // 15/12 (Carla): un cheque que tenía que debitarse y no entró pasa solo al próximo día hábil.
   // Los de hoy pasan recién cuando el robot ya leyó los movimientos de hoy (si no, todavía pueden entrar).
@@ -352,7 +363,26 @@
       ${movida ? `<small class="fl-mv">Cash: ${dd(it.fecha)} → ${guardada ? 'guardada' : 'simulada'} ${dd(f)}${guardada ? ' por ' + esc((F.fx[it.clave].usuario || '').split('@')[0]) : ''}${fuera ? ' · <b>pasa la fecha tope</b>' : ''}</small>` : ''}</div>
       <span class="num ${it.monto < 0 ? 'neg' : ''}">${$$(it.monto, 0)}</span>
       <input type="date" class="fl-f" data-clave="${esc(it.clave)}" value="${f}" aria-label="Fecha de pago">
-      ${movida ? `<button class="lnk" data-fl="orig:${esc(it.clave)}" title="Volver a la fecha del Cash">↺</button>` : ''}</div>`;
+      ${movida ? `<button class="lnk" data-fl="orig:${esc(it.clave)}" title="Volver a la fecha del Cash">↺</button>` : ''}
+      ${it.col === 'F' || it.col === 'G' ? `<button class="lnk fl-ign" data-fl="ign:${esc(it.clave)}" title="No va a entrar: sacarlo del flujo">Ignorar</button>` : ''}</div>`;
+  }
+  // 18/12 Carla: cheques que ya no van a entrar → ignorados (para todos, y se mantiene con los Cash que se suban después)
+  async function ignorar(c, si) {
+    try {
+      if (si) {
+        const it = F.items.find((i) => i.clave === c); if (!it) return;
+        const fila = { clave: estable(it), proveedor: it.proveedor, nro: it.nro, soc: it.soc, monto: it.monto, fecha_cash: it.fecha, usuario: T.usuario(), actualizado: new Date().toISOString() };
+        const { error } = await sb.from('cash_ignorado').upsert(fila); if (error) throw error;
+        F.items = F.items.filter((i) => i !== it); delete sim[c]; (F.ignorados = F.ignorados || []).push({ ...it, ign: fila });
+        aviso(`Ignorado: ${it.proveedor} ${it.nro ? '· ' + it.nro : ''}. Ya no cuenta en el flujo (para todos).`, true);
+      } else {
+        const it = (F.ignorados || []).find((i) => i.clave === c); if (!it) return;
+        const { error } = await sb.from('cash_ignorado').delete().in('clave', [estable(it), it.clave]); if (error) throw error;
+        F.ignorados = F.ignorados.filter((i) => i !== it); const { ign, ...x } = it; F.items.push(x);
+        aviso(`${it.proveedor} vuelve a contar en el flujo.`, true);
+      }
+      refrescar();
+    } catch (e) { aviso('No se pudo guardar: ' + (e.message || e), true); }
   }
   // ---------- Resumen por período (día / semana / mes), estilo tarjetas (14/12) ----------
   const EMISOR = { FCIAS: 'Farmacias', FQ: 'Farmaquen' };
@@ -462,6 +492,8 @@
       const pg = F.pagados || [];
     let html = (pg.length ? `<details class="fl-pg"><summary><b>${pg.length} cheque${pg.length > 1 ? 's' : ''} del Cash ya debitado${pg.length > 1 ? 's' : ''} en el banco (${millones(pg.reduce((t, x) => t + x.monto, 0))}).</b> Pasan a PAGO solos y no se cuentan en el flujo.</summary>
       ${pg.map((it) => `<div class="fl-it"><div class="fl-itx"><b>${esc(it.proveedor)}</b><small>${esc(it.rubro)} · ${esc(it.nro)} · Cash ${dd(it.fecha)} → <span class="fl-bco">debitado ${dd(it.pago.fecha)} en ${esc(it.pago.banco)} ${esc(it.pago.sociedad || '')}</span></small></div><span class="num neg">${$$(it.monto, 0)}</span></div>`).join('')}</details>` : '')
+      + ((F.ignorados || []).length ? `<details class="fl-pg"><summary><b>${F.ignorados.length} cheque${F.ignorados.length > 1 ? 's' : ''} ignorado${F.ignorados.length > 1 ? 's' : ''} (${millones(F.ignorados.reduce((t, x) => t + x.monto, 0))}).</b> No se cuentan en el flujo, aunque vuelvan a venir en el Cash.</summary>
+      ${F.ignorados.map((it) => `<div class="fl-it"><div class="fl-itx"><b>${esc(it.proveedor)}</b><small>${esc(it.rubro)}${it.nro ? ' · ' + esc(it.nro) : ''}${it.soc ? ' · ' + esc(it.soc) : ''} · Cash ${dd(it.fecha)} · ignorado por ${esc(String(it.ign.usuario || '').split('@')[0])}</small></div><span class="num neg">${$$(it.monto, 0)}</span><button class="lnk" data-fl="reinc:${esc(it.clave)}">Volver a incluir</button></div>`).join('')}</details>` : '')
       + `<div class="fl-ops"><input class="fl-q" data-flq="1" placeholder="Buscar proveedor, rubro, número…" value="${esc(vista.filtro)}">
       <select data-fls="1"><option value="">Todos</option>${Object.entries(COLS).map(([k, v]) => `<option value="${k}" ${vista.col === k ? 'selected' : ''}>${v.n}</option>`).join('')}</select></div>
       <div class="fl-meta">${xs.length} compromisos · total <b class="num">${millones(tot)}</b>${venc.length ? ` · <b class="neg">${venc.length} vencidos (${millones(venc.reduce((t, x) => t + x.monto, 0))})</b>` : ''}</div>`;
@@ -477,13 +509,15 @@
 
   async function guardar() {
     const u = T.usuario();
-    const filas = Object.entries(sim).map(([clave, fecha]) => ({ clave, fecha, usuario: u, actualizado: new Date().toISOString() }));
-    const vuelven = filas.filter((x) => { const it = F.items.find((i) => i.clave === x.clave); return it && it.fecha === x.fecha; });
+    const filas = Object.entries(sim).map(([c, fecha]) => { const it = F.items.find((i) => i.clave === c); return it && { it, fila: { clave: estable(it), fecha, usuario: u, actualizado: new Date().toISOString() } }; }).filter(Boolean);
+    const vuelven = filas.filter((x) => x.it.fecha === x.fila.fecha);
     const nuevas = filas.filter((x) => !vuelven.includes(x));
     try {
-      if (nuevas.length) { const { error } = await sb.from('cash_fecha').upsert(nuevas); if (error) throw error; }
-      if (vuelven.length) { const { error } = await sb.from('cash_fecha').delete().in('clave', vuelven.map((x) => x.clave)); if (error) throw error; }
-      for (const x of nuevas) F.fx[x.clave] = x; for (const x of vuelven) delete F.fx[x.clave];
+      if (nuevas.length) { const { error } = await sb.from('cash_fecha').upsert(nuevas.map((x) => x.fila)); if (error) throw error; }
+      // se borra también la clave vieja (la del Cash), por si quedó guardada así
+      const borrar = [...vuelven.flatMap((x) => [x.fila.clave, x.it.clave]), ...nuevas.filter((x) => x.it.clave !== x.fila.clave).map((x) => x.it.clave)];
+      if (borrar.length) { const { error } = await sb.from('cash_fecha').delete().in('clave', borrar); if (error) throw error; }
+      for (const x of nuevas) F.fx[x.it.clave] = x.fila; for (const x of vuelven) delete F.fx[x.it.clave];
       sim = {}; aviso(`Guardado: ${filas.length} fecha${filas.length > 1 ? 's' : ''}. Ya lo ven todos.`, true); refrescar();
     } catch (e) { aviso('No se pudo guardar: ' + (e.message || e), true); }
   }
@@ -494,7 +528,8 @@
     const comp = F.items.map((it) => ({ 'Fecha Cash': T.comoFecha(it.fecha), 'Fecha app': T.comoFecha(fechaDe(it)), Movida: fechaDe(it) !== it.fecha ? (sim[it.clave] ? 'simulada' : 'guardada') : '',
       Columna: COLS[it.col].n, Rubro: it.rubro, Proveedor: it.proveedor, 'N°': it.nro, Sociedad: it.soc, Monto: it.monto, Vence: it.vence ? T.comoFecha(it.vence) : '', Rigidez: it.rigidez, Tope: it.tope ? T.comoFecha(it.tope) : '', Situación: it.situacion }));
     const pag = (F.pagados || []).map((it) => ({ 'Fecha Cash': T.comoFecha(it.fecha), Debitado: T.comoFecha(it.pago.fecha), Banco: it.pago.banco, Sociedad: it.pago.sociedad, Proveedor: it.proveedor, 'N° cheque': it.nro, Monto: it.monto }));
-    T.bajarExcel(`Flujo_${hoy().split('-').reverse().join('')}.xlsx`, [['Ya debitados', pag, [11, 11, 12, 9, 36, 14, 16]], ['Flujo', flujo, [11, 6, 16, 16, 14, 16, 18, 16, 18, 20, 16, 18, 16, 18]], ['Compromisos', comp, [11, 11, 9, 30, 22, 36, 16, 9, 16, 11, 14, 11, 16]]]);
+    const ig = (F.ignorados || []).map((it) => ({ 'Fecha Cash': T.comoFecha(it.fecha), Proveedor: it.proveedor, 'N° cheque': it.nro, Sociedad: it.soc, Monto: it.monto, 'Ignorado por': String(it.ign.usuario || '').split('@')[0] }));
+    T.bajarExcel(`Flujo_${hoy().split('-').reverse().join('')}.xlsx`, [['Ya debitados', pag, [11, 11, 12, 9, 36, 14, 16]], ...(ig.length ? [['Ignorados', ig, [11, 36, 14, 9, 16, 14]]] : []), ['Flujo', flujo, [11, 6, 16, 16, 14, 16, 18, 16, 18, 20, 16, 18, 16, 18]], ['Compromisos', comp, [11, 11, 9, 30, 22, 36, 16, 9, 16, 11, 14, 11, 16]]]);
   }
 
   // ---------- "¿Qué tengo para mañana?" (pantalla principal, 14/12) ----------
@@ -541,6 +576,7 @@
       ${GRUPOS.filter(([k]) => k !== 'F').map(([k, lab]) => grupo(lab, its.filter((it) => it.col === k), k === 'G' && its.some((it) => it.col === 'G') ? `<small class="mn-pb">${agrupar(its.filter((it) => it.col === 'G'), emisorLab).map((x) => `${esc(x.lab)} ${M(x.v)}`).join(' · ')}</small>` : '')).join('')}
       ${grupo('Compras a proveedores', its.filter((it) => it.col === 'L' || it.col === 'M'), ' <small>· informativas</small>')}
       ${r.T ? `<div class="mn-g1"><span>Impuestos ARCA (elegidos)</span><b class="num neg">${M(r.T)}</b></div>` : ''}${r.drogs ? `<div class="mn-g1"><span>Droguerías</span><b class="num neg">${M(r.drogs)}</b></div>` : ''}${r.estimados ? `<div class="mn-g1"><span>Egresos estimados</span><b class="num neg">${M(r.estimados)}</b></div>` : ''}
+      ${(F.ignorados || []).length ? `<div class="mn-nota">${F.ignorados.length} cheque${F.ignorados.length > 1 ? 's' : ''} ignorado${F.ignorados.length > 1 ? 's' : ''} (${M(F.ignorados.reduce((t, x) => t + x.monto, 0))} M): no se cuentan. Para volver a incluirlos: Cash → Compromisos.</div>` : ''}
       ${(F.pagados || []).length ? `<div class="mn-nota">✓ ${F.pagados.length} cheque${F.pagados.length > 1 ? 's' : ''} del Cash ya ${F.pagados.length > 1 ? 'figuran debitados' : 'figura debitado'} en el banco (${M(F.pagados.reduce((t, x) => t + x.monto, 0))} M): pasan a PAGO solos y no se cuentan. Detalle en Cash → Compromisos.</div>` : ''}
       <div class="mn-nota">Compromisos del próximo día hábil según el Cash. Montos en millones de $. Tocá un grupo para ver los pagos y cambiarles la fecha.</div>
       <div class="mn-src">Fuente: Cash ${esc(cg.archivo || '')} (subido ${esc(ddy(String(cg.subido_en).slice(0, 10)))} ${esc(String(cg.subido_en).slice(11, 16))}) · saldo proyectado desde ${vista.arranque === 'disp' ? 'el disponible' : 'el saldo'} de los bancos${sb0 ? ' actualizado ' + esc(sb0) : ''}.
@@ -667,6 +703,8 @@
     else if (k === 'abrir') { vista.abiertos.has(v) ? vista.abiertos.delete(v) : vista.abiertos.add(v); refrescar(); }
     else if (k === 'dia') { const d = 'd' + v; vista.abiertos.has(d) ? vista.abiertos.delete(d) : vista.abiertos.add(d); refrescar(); }
     else if (k === 'orig') { const it = F.items.find((i) => i.clave === v); if (it) { if (F.fx[v]) sim[v] = it.fecha; else delete sim[v]; refrescar(); } }
+    else if (k === 'ign') ignorar(v, true);
+    else if (k === 'reinc') ignorar(v, false);
     else if (k === 'guardar') guardar();
     else if (k === 'descartar') { sim = {}; refrescar(); }
     else if (k === 'excel') excel();
