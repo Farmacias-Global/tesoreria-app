@@ -131,10 +131,41 @@
     return null;
   }
 
+  // 18/12 Carla: otro formato (ej. ECHEQ_VARIOS.xls): emisor | Beneficiario | tipo | numero | importe | fecha pago
+  // emisor = "SOC SENA", "SOC GLOBAL BUSINESS"…; numero = CUIT del beneficiario (tipo CUIT). Un cheque autorizado por renglón.
+  function opEmisor(f, wb) {
+    for (const n of wb.SheetNames) {
+      const filas = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: null });
+      const h = filas.slice(0, 15).findIndex((r) => { const c = r.map((x) => String(x || '').trim().toUpperCase()); return c.includes('EMISOR') && c.some((x) => /^BENEFICIARIO/.test(x)) && c.includes('IMPORTE'); });
+      if (h < 0) continue;
+      const cab = filas[h].map((c) => String(c || '').trim().toUpperCase()), col = (re) => cab.findIndex((c) => re.test(c));
+      const iE = col(/^EMISOR/), iB = col(/^BENEFICIARIO/), iT = col(/^TIPO/), iN = col(/^NUMERO|^NÚMERO|^CUIT/), iI = col(/^IMPORTE/), iF = col(/FECHA/), iCh = col(/CHEQUE/);
+      const out = [], malos = [];
+      for (const r of filas.slice(h + 1)) {
+        if (!r[iE] && !r[iB]) continue;
+        const em = normal(String(r[iE] || '').replace(/^\s*SOC\.?\s+/i, '')), soc = ALIAS_ARCH[em] || NOMBRE[em] || (Object.entries(ALIAS_ARCH).find(([k]) => em.includes(k)) || [])[1];
+        const ben = digitos(r[iN]), crudo = String(r[iI] == null ? '' : r[iI]).trim(), imp = typeof r[iI] === 'number' ? r[iI] : num(crudo.replace(/\./g, '').replace(',', '.'));
+        const fp = fechaDe(r[iF]), quien = `${r[iE]} → ${r[iB]}`;
+        if (!soc || !CUIT_SOC[soc]) { malos.push(`${quien}: no reconozco la sociedad emisora`); continue; }
+        if (/^\d{2}-?\d{8}-?\d$/.test(crudo.replace(/\s/g, '')) || digitos(crudo) === ben) { malos.push(`${quien}: en "importe" está el CUIT, no el monto`); continue; }
+        if (!imp || imp <= 0) { malos.push(`${quien}: sin importe`); continue; }
+        if (iT >= 0 && !/CUIT|CUIL/i.test(String(r[iT] || 'CUIT')) || ben.length !== 11) { malos.push(`${quien}: falta el CUIT del beneficiario`); continue; }
+        if (!fp) { malos.push(`${quien}: sin fecha de pago`); continue; }
+        out.push({ fecha_op: fecha, op: f.name, soc, sociedad: NOM_SOC[soc] || soc, cuit: CUIT_SOC[soc], importe: Math.round(imp * 100) / 100, fecha_pago: fp, nro: iCh >= 0 && r[iCh] ? digitos(r[iCh]) : null, beneficiario_cuit: ben });
+      }
+      if (malos.length) throw new Error(`${malos.length} renglón(es) a corregir: ` + malos.slice(0, 4).join(' · ') + (malos.length > 4 ? ` · y ${malos.length - 4} más` : ''));
+      if (!out.length) throw new Error('el archivo no tiene pagos');
+      return out;
+    }
+    return null;
+  }
+
   async function subirOP(f) {
     const { wb } = await leerLibro(f);
     const vc = opVentaCheques(f, wb);
     if (vc) { await guardarOP(vc[0].op, vc); return registrarBancos(vc.filter((o) => o.nro && o.banco).map((o) => ({ cheque: String(o.nro).replace(/^0+/, ''), banco: o.banco, importe: o.importe, fecha: o.fecha_pago }))); }
+    const em = opEmisor(f, wb);
+    if (em) return guardarOP(f.name, em);
     const pv = opProveedores(f, wb);
     if (pv) { if (!pv.length) return; return guardarOP(f.name, pv); }
     const ws = wb.Sheets[wb.SheetNames[0]], filas = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null });
