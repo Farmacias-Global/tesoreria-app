@@ -610,11 +610,11 @@
       const cs = todas.filter((c) => c.vence.slice(0, 7) === m).sort((a, b) => a.vence.localeCompare(b.vence) || a.soc.localeCompare(b.soc));
       const pg = cs.filter(cuotaPaga), pn = cs.filter(pend), id = 'mfm:' + m;
       const vencidas = pn.filter((c) => (c.vence2 || c.vence) < h);
-      html += `<details class="mn-g" data-g="${id}" ${abiertosMn.has(id) ? 'open' : ''}><summary><span>${esc(nomMes(m))} <small>(${cs.length} cuotas${conDato ? ` · ${pg.length} pagas` : ''}${vencidas.length ? ` · <b class="neg">${vencidas.length} sin pago</b>` : ''})</small></span><b class="num neg">${M(-tot(conDato ? pn : cs))}</b></summary>
+      html += `<details class="mn-g" data-g="${id}" ${abiertosMn.has(id) ? 'open' : ''}><summary><span>${esc(nomMes(m))} <small>(${cs.length} cuota${cs.length > 1 ? 's' : ''}${conDato ? ` · ${pg.length} pagas` : ''}${vencidas.length ? ` · <b class="neg">${vencidas.length} sin pago</b>` : ''})</small></span><b class="num neg">${M(-tot(conDato ? pn : cs))}</b></summary>
         <div class="mn-its">${cs.map((c) => {
           const paga = cuotaPaga(c), venc = (c.vence2 || c.vence) < h, en2 = !paga && c.vence < h && c.vence2 && c.vence2 >= h;
           const est = !conDato ? '' : paga ? `<span class="pos">pagada${c.pagado ? ' ' + dd(c.pagado) : ''}</span>` : venc ? '<b class="neg">sin pago</b>' : en2 ? `<span class="esp">pendiente · 2º vto ${dd(c.vence2)}</span>` : 'por vencer';
-          return `<div class="ar-r"><div class="fl-itx"><b>${esc(c.soc)} · plan ${esc(c.plan)} · cuota ${esc(c.cuota)}${c.cant_cuotas && /^\d+$/.test(c.cuota) ? '/' + c.cant_cuotas : ''}</b><small>${esc((c.tipo || '').replace(/^RG \d+ - /, ''))} · vence ${dd(c.vence)}${est ? ' · ' + est : ''}</small></div><span class="num ${paga ? '' : 'neg'}">${$$(-c.deuda, 0)}</span></div>`; }).join('')}</div></details>`;
+          return `<div class="ar-r"><div class="fl-itx"><b>${esc(c.soc)} · plan ${esc(c.plan)} · cuota ${esc(c.cuota)}${c.cant_cuotas && /^\d+$/.test(c.cuota) ? '/' + c.cant_cuotas : ''}</b><small>${esc((c.tipo || '').replace(/^RG \d+ - /, ''))} · vence ${dd(c.vence)}${c.vence.slice(0, 4) !== h.slice(0, 4) ? '/' + c.vence.slice(2, 4) : ''}${est ? ' · ' + est : ''}</small></div><span class="num ${paga ? '' : 'neg'}">${$$(-c.deuda, 0)}</span></div>`; }).join('')}</div></details>`;
     }
     return html;
   }
