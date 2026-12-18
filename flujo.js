@@ -144,6 +144,16 @@
     }
     it._b = b; return b;
   }
+  const BANCOS_VENTA = ['Nación', 'Galicia', 'Credicoop', 'Macro', 'BPN', 'Hipotecario', 'Supervielle', 'BBVA', 'Santander', 'Chubut', 'Comafi'];
+  // 18/12 Carla: elegir a mano el banco de un cheque de financiación (queda registrado para todos y manda sobre la planilla)
+  async function elegirBanco(clave, banco) {
+    const it = F.items.find((i) => i.clave === clave); if (!it || !banco) return;
+    const n = String(it.nro || '').replace(/\D/g, '').replace(/^0+/, '');
+    const { error } = await sb.rpc('registrar_banco_cheques', { filas: [{ cheque: n, banco, importe: -it.monto, fecha: it.vence || it.fecha }] });
+    if (error) { aviso('No se pudo guardar el banco: ' + error.message, true); return; }
+    F.venta = F.venta || { porCheque: {}, porImporte: {}, filas: 0 }; F.venta.porCheque[n] = banco;
+    F.items.forEach((i) => { delete i._b; }); aviso(`Cheque ${it.nro}: vendido en ${banco} (queda registrado).`, true); refrescar();
+  }
   function porBanco(xs) {
     const t = {}; for (const it of xs) { const b = (bancoDe(it) || {}).banco || 'Sin dato'; t[b] = (t[b] || 0) + it.monto; }
     return Object.entries(t).sort((a, b) => a[1] - b[1]);
@@ -167,7 +177,7 @@
       todo('cash_dia', (q) => q.select('*').eq('carga_id', carga.id).order('fecha')),
       todo('cash_item', (q) => q.select('*').eq('carga_id', carga.id).order('n')),
       todo('cash_fecha', (q) => q.select('*')),
-      todo('cheques_vendidos', (q) => q.select('cheque,banco,importe,fecha').order('id')).catch(() => []),
+      todo('cheques_vendidos', (q) => q.select('cheque,banco,importe,fecha,hoja').order('id')).catch(() => []),
       todo('cash_ignorado', (q) => q.select('*')).catch(() => []),
     ]);
     const arca = await cargarArca().catch(() => null);
@@ -180,7 +190,8 @@
     const fx = {};
     for (const i of items) { const r = fxRaw[estable(i)] || fxRaw[i.clave]; if (r) fx[i.clave] = r; }
     const v = { porCheque: {}, porImporte: {}, filas: venta.length };
-    for (const r of venta) {
+    // 18/12: lo registrado desde la app (OP de venta, ECHEQ mandados o elegido a mano) manda sobre la planilla
+    for (const r of venta.slice().sort((a, b) => (a.hoja === 'app') - (b.hoja === 'app'))) {
       if (r.cheque) v.porCheque[r.cheque] = r.banco;
       else if (r.importe != null && r.fecha) (v.porImporte[Number(r.importe).toFixed(2)] = v.porImporte[Number(r.importe).toFixed(2)] || []).push(r);
     }
@@ -374,7 +385,7 @@
     const f = fechaDe(it), movida = f !== it.fecha, guardada = F.fx[it.clave] && !sim[it.clave];
     const fuera = it.tope && f > it.tope && /FIJA|FIN DE MES/i.test(it.rigidez);
     return `<div class="fl-it ${movida ? 'mov' : ''}">
-      <div class="fl-itx"><b>${esc(it.proveedor)}</b><small>${it.col === 'F' ? (bancoDe(it) ? `<span class="fl-bco">vendido en ${esc(bancoDe(it).banco)}${bancoDe(it).seguro ? '' : ' (por importe y fecha)'}</span> · ` : '<span class="fl-bco sd">banco sin dato</span> · ') : ''}${esc(it.rubro)}${it.nro ? ' · ' + esc(it.nro) : ''}${it.soc ? ' · ' + esc(it.soc) : ''}${it.rigidez && it.rigidez !== 'S/D' ? ' · ' + esc(it.rigidez) : ''}${it.tope ? ' · tope ' + dd(it.tope) : ''}${it.situacion ? ' · ' + esc(it.situacion) : ''}</small>
+      <div class="fl-itx"><b>${esc(it.proveedor)}</b><small>${it.col === 'F' ? (bancoDe(it) ? `<span class="fl-bco">vendido en ${esc(bancoDe(it).banco)}${bancoDe(it).seguro ? '' : ' (por importe y fecha)'}</span> · ` : '<span class="fl-bco sd">banco sin dato</span> · ') : ''}${it.col === 'F' && it.nro && !(bancoDe(it) || {}).seguro ? `<select class="fl-selb" data-bco="${esc(it.clave)}" aria-label="Banco donde se vendió"><option value="">${bancoDe(it) ? 'confirmar banco…' : 'elegir banco…'}</option>${BANCOS_VENTA.map((b) => `<option>${b}</option>`).join('')}</select> · ` : ''}${esc(it.rubro)}${it.nro ? ' · ' + esc(it.nro) : ''}${it.soc ? ' · ' + esc(it.soc) : ''}${it.rigidez && it.rigidez !== 'S/D' ? ' · ' + esc(it.rigidez) : ''}${it.tope ? ' · tope ' + dd(it.tope) : ''}${it.situacion ? ' · ' + esc(it.situacion) : ''}</small>
       ${noEntro(it) ? `<small class="fl-mv">No se debitó el ${dd(it.fecha)} → pasa al ${dd(fechaEf(it))}</small>` : ''}
       ${movida ? `<small class="fl-mv">Cash: ${dd(it.fecha)} → ${guardada ? 'guardada' : 'simulada'} ${dd(f)}${guardada ? ' por ' + esc((F.fx[it.clave].usuario || '').split('@')[0]) : ''}${fuera ? ' · <b>pasa la fecha tope</b>' : ''}</small>` : ''}</div>
       <span class="num ${it.monto < 0 ? 'neg' : ''}">${$$(it.monto, 0)}</span>
@@ -923,6 +934,7 @@
     if (t.id === 'fCash') { const f = t.files[0]; t.value = ''; if (f) subirCash(f); return; }
     if (t.id === 'fVenta') { const f = t.files[0]; t.value = ''; if (f) subirVenta(f); return; }
     if (t.dataset.arcaInc) { guardarArca(t.dataset.arcaInc, { incluir: t.checked }); return; }
+    if (t.dataset.bco) { elegirBanco(t.dataset.bco, t.value); return; }
     if (t.dataset.flbaja) { baja = Math.max(0, Number(t.value || 0)); try { localStorage.setItem('fl_baja', String(baja)); } catch (x) {} refrescar(); return; }
     if (t.dataset.flcol) { colchon = Number(t.value || 0); try { localStorage.setItem('fl_colchon', String(colchon)); } catch (x) {} refrescar(); return; }
     if (t.dataset.arcaF && t.value) { guardarArca(t.dataset.arcaF, { fecha: t.value, incluir: true }); return; }

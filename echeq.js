@@ -53,6 +53,18 @@
   const NOM_SOC = Object.fromEntries(Object.entries(NOMBRE).map(([n, c]) => [c, n]));
   const CUIT_SOC = Object.fromEntries(Object.entries(SOC).map(([c, s]) => [s, c]));
   const diaPestana = (n) => { const d = String(n).replace(/\D/g, ''); if (d.length < 7 || d.length > 8) return null; const y = d.slice(-4), m = d.slice(-6, -4), x = d.slice(0, -6).padStart(2, '0'); return `${y}-${m}-${x}`; };
+  // 18/12 Carla: banco donde se vende cada cheque de financiación, para no tener que buscarlo en la planilla
+  const nomBanco = (x) => { const t = normal(x); if (!t) return null;
+    for (const [re, n] of [[/NACION|BNA/, 'Nación'], [/GALICIA/, 'Galicia'], [/CREDICOOP/, 'Credicoop'], [/MACRO/, 'Macro'], [/BPN|PROVINCIA DEL NEUQUEN|NEUQUEN/, 'BPN'], [/HIPOTEC/, 'Hipotecario'], [/SUPERVIELLE/, 'Supervielle'], [/BBVA|FRANCES/, 'BBVA'], [/SANTANDER/, 'Santander'], [/CHUBUT/, 'Chubut'], [/COMAFI/, 'Comafi'], [/PATAGONIA/, 'Patagonia'], [/ICBC/, 'ICBC']]) if (re.test(t)) return n;
+    return String(x).trim(); };
+  const registrados = new Set();
+  async function registrarBancos(xs) {
+    const nuevos = xs.filter((x) => x.cheque && x.banco && !registrados.has(x.cheque + '|' + x.banco));
+    if (!nuevos.length) return;
+    nuevos.forEach((x) => registrados.add(x.cheque + '|' + x.banco));
+    const { error } = await sb.rpc('registrar_banco_cheques', { filas: nuevos });
+    if (error) { nuevos.forEach((x) => registrados.delete(x.cheque + '|' + x.banco)); console.warn('registrar_banco_cheques', error.message); }
+  }
   function opVentaCheques(f, wb) {
     const esCab = (r) => String(r[0] || '').trim().toUpperCase() === 'DE' && String(r[1] || '').trim().toUpperCase() === 'A';
     const tabs = wb.SheetNames.filter((n) => diaPestana(n));
@@ -69,7 +81,7 @@
     if (h < 0) throw new Error(`en la pestaña ${tab} no encuentro el encabezado DE | A | IMPORTE`);
     const cab = filas[h].map((c) => String(c || '').trim().toUpperCase());
     const col = (re) => cab.findIndex((c) => re.test(c));
-    const iI = col(/^IMPORTE/), iE = col(/EMISI/), iF = cab.findIndex((c, i) => /^FECHA/.test(c) && i !== iE), iN = col(/^CHEQUE/);
+    const iI = col(/^IMPORTE/), iE = col(/EMISI/), iF = cab.findIndex((c, i) => /^FECHA/.test(c) && i !== iE), iN = col(/^CHEQUE/), iBk = col(/^BANCO/);
     const out = [], malos = [];
     for (const r of filas.slice(h + 1)) {
       const de = String(r[0] || '').trim().toUpperCase(), a = String(r[1] || '').trim().toUpperCase(), imp = num(r[iI]);
@@ -79,7 +91,7 @@
       if (!fp || fp <= (fe || fecha)) { malos.push(`${de}→${a} ${M(imp)}: la fecha de pago ${dd(fp)} es anterior a la emisión ${dd(fe)}`); continue; }
       const nro = iN >= 0 ? digitos(r[iN]) : '';
       out.push({ fecha_op: fecha, op: `${f.name} · ${tab}`, soc: de, sociedad: NOM_SOC[de] || de, cuit: CUIT_SOC[de], importe: Math.round(imp * 100) / 100,
-        fecha_pago: fp, nro: nro || null, beneficiario_cuit: CUIT_SOC[a] });
+        fecha_pago: fp, nro: nro || null, beneficiario_cuit: CUIT_SOC[a], banco: iBk >= 0 ? nomBanco(r[iBk]) : null });
     }
     if (malos.length) throw new Error(`pestaña ${tab}: ${malos.length} renglón(es) a corregir antes de subir: ` + malos.slice(0, 4).join(' · ') + (malos.length > 4 ? ` · y ${malos.length - 4} más` : ''));
     if (!out.length) throw new Error(`la pestaña ${tab} no tiene cheques`);
@@ -122,7 +134,7 @@
   async function subirOP(f) {
     const { wb } = await leerLibro(f);
     const vc = opVentaCheques(f, wb);
-    if (vc) return guardarOP(vc[0].op, vc);
+    if (vc) { await guardarOP(vc[0].op, vc); return registrarBancos(vc.filter((o) => o.nro && o.banco).map((o) => ({ cheque: String(o.nro).replace(/^0+/, ''), banco: o.banco, importe: o.importe, fecha: o.fecha_pago }))); }
     const pv = opProveedores(f, wb);
     if (pv) { if (!pv.length) return; return guardarOP(f.name, pv); }
     const ws = wb.Sheets[wb.SheetNames[0]], filas = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null });
@@ -205,7 +217,7 @@
     const libre = (i) => !usados.has(i);
     const cuitA = (x) => digitos(x.beneficiario_cuit);
     const tomar = (r, a, ret) => {
-      usados.add(aut.indexOf(a)); hechos.add(r); if (ret) r.ret = ret;
+      usados.add(aut.indexOf(a)); hechos.add(r); if (ret) r.ret = ret; if (a.banco) r.banco = a.banco;
       if (cuitA(a) && r.benef_cuit !== cuitA(a)) probs.push(`cheque ${r.nro}: beneficiario ${r.benef} (${r.benef_cuit}), autorizado ${a.beneficiario_cuit}`);
       if (a.nro && a.nro !== r.nro) avisos.push(`cheque ${r.nro}: en la OP figura con el nro ${a.nro} (no importa)`);
     };
@@ -225,7 +237,7 @@
       const a = aut.find((x, i) => libre(i) && cuitA(x) === rs[0].benef_cuit && x.fecha_pago === rs[0].fecha_pago && Number(x.importe) + 0.005 >= tot && tot >= Number(x.importe) * (1 - RET_MAX));
       if (!a) continue;
       const ret = Math.round((Number(a.importe) - tot) * 100) / 100;
-      rs.forEach((r) => { hechos.add(r); r.grupo = rs.length; });
+      rs.forEach((r) => { hechos.add(r); r.grupo = rs.length; if (a.banco) r.banco = a.banco; });
       usados.add(aut.indexOf(a));
       if (ret > 0.004) rs[0].ret = ret;
       avisos.push(`${rs.length} cheques a ${rs[0].benef} (${rs.map((r) => r.nro).join(', ')}) suman ${M(tot)} contra ${M(a.importe)} autorizado${ret > 0.004 ? ` → retenciones ${M(ret)} (${(ret / Number(a.importe) * 100).toFixed(1)}%)` : ''}`);
@@ -265,6 +277,8 @@
     const env = enviados.map((arch) => { const aut = arch.autorizado || [], c = comparar(arch.filas || [], aut);
       const ok = !c.probs.length && c.usados.size === (arch.filas || []).length && aut.length === (arch.filas || []).length;
       return { s: arch.soc, arch, filas: arch.filas || [], aut, probs: c.probs, avisos: c.avisos, ok, estado: ok ? ['ok', (arch.filas || []).some((r) => r.ret) ? 'Coincidía (con retenciones)' : 'Coincidía'] : ['mal', 'Con diferencias'] }; });
+    // 18/12: los cheques de financiación ya mandados quedan registrados con su banco de venta (los usa el Cash)
+    registrarBancos(env.flatMap((e) => e.filas.filter((r) => r.banco && r.nro).map((r) => ({ cheque: String(r.nro).replace(/^0+/, ''), banco: r.banco, importe: r.importe, fecha: r.fecha_pago }))));
     return { pend, env };
   }
 

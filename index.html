@@ -244,7 +244,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 .gley{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--mut);margin:-2px 0 8px}.gley i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
 .gley .c-ent{background:#3ec7f4}.gley .c-sal{background:#dd287a}.gley .c-sdo{background:var(--ink);height:3px;vertical-align:3px}.gley .c-mal{background:rgba(255,107,129,.35)}.gley .c-plan{background:rgba(245,177,72,.3)}.gley .c-piso{background:var(--amb);height:3px;vertical-align:3px}.graf .gs-plan{fill:rgba(245,177,72,.10)}
 .pan-s{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}.pan-s small{display:block;color:var(--mut);margin-top:3px}
-.pan-n{text-align:right;flex:none}.pan-op{margin:0 0 8px}.op-o{padding:8px 0;border-bottom:1px dashed var(--line)}.op-o small{display:block;color:var(--mut);margin-top:3px}.op-o .num{margin-left:6px}.pan-n small{display:block;color:var(--mut)}.pan-n b{font-size:18px;display:block}
+.pan-n{text-align:right;flex:none}.fl-selb{background:#07131d;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:2px 4px;font-size:12px}.pan-op{margin:0 0 8px}.op-o{padding:8px 0;border-bottom:1px dashed var(--line)}.op-o small{display:block;color:var(--mut);margin-top:3px}.op-o .num{margin-left:6px}.pan-n small{display:block;color:var(--mut)}.pan-n b{font-size:18px;display:block}
 .pr-wrap{overflow-x:auto;margin:8px 0}.pr-t{width:100%;border-collapse:collapse;font-size:13px}
 .pr-t th,.pr-t td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}.pr-t th{color:var(--mut);font-weight:600;font-size:12px}
 .pr-t .num{text-align:right}.pr-t td small{display:block;color:var(--mut);font-size:11px}.pr-t tfoot td{font-weight:700;border-top:2px solid var(--line)}
@@ -292,7 +292,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 <script>
 {
 // versión: si en el servidor hay una más nueva, la app se recarga sola (el celu a veces guarda la vieja)
-const VERSION = '2026-12-18-1505';
+const VERSION = '2026-12-18-1520';
 const revisarVersion = () => fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.ok ? r.text() : '').then((v) => { v = v.trim();
   if (/access_token|error_description/.test(location.hash)) return; // volviendo del mail de confirmación: no recargar (se perdería el ingreso)
   if (v && v !== VERSION && sessionStorage.getItem('recargado') !== v) { sessionStorage.setItem('recargado', v); location.replace(location.pathname + '?v=' + v + location.hash); } }).catch(() => {});
