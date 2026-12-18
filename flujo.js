@@ -320,7 +320,7 @@
     let html = `<div class="fl-top">
       <div class="fl-meta">Cash <b>${esc(cg.archivo || '')}</b> · subido ${esc(ddy(String(cg.subido_en).slice(0, 10)))} ${esc(String(cg.subido_en).slice(11, 16))} por ${esc((cg.subido_por || '').split('@')[0])}</div>
       <div class="fl-bts"><button class="lnk" data-fl="subir">Subir Cash nuevo</button><button class="lnk" data-fl="venta">Subir Venta de cheques</button><button class="lnk" data-fl="excel">Excel</button></div></div>
-      <div class="fl-tabs" role="tablist"><button data-fl="tab:res" aria-pressed="${vista.tab === 'res'}">Resumen</button><button data-fl="tab:flujo" aria-pressed="${vista.tab === 'flujo'}">Tabla</button><button data-fl="tab:comp" aria-pressed="${vista.tab === 'comp'}">Compromisos</button><button data-fl="tab:banco" aria-pressed="${vista.tab === 'banco'}">Financiación por banco</button></div>`;
+      <div class="fl-tabs" role="tablist"><button data-fl="tab:res" aria-pressed="${vista.tab === 'res'}">Resumen</button><button data-fl="tab:pan" aria-pressed="${vista.tab === 'pan'}">Panorama</button><button data-fl="tab:pvr" aria-pressed="${vista.tab === 'pvr'}">Proyectado vs real</button><button data-fl="tab:flujo" aria-pressed="${vista.tab === 'flujo'}">Tabla</button><button data-fl="tab:comp" aria-pressed="${vista.tab === 'comp'}">Compromisos</button><button data-fl="tab:banco" aria-pressed="${vista.tab === 'banco'}">Financiación por banco</button></div>`;
     if (nSim) html += `<div class="fl-sim"><b>${nSim} fecha${nSim > 1 ? 's' : ''} movida${nSim > 1 ? 's' : ''} (simulación).</b> Saldo mínimo: ${millones(base.min.saldo)} el ${dd(base.min.fecha)} → <b class="num ${c.min.saldo < 0 ? 'neg' : ''}">${millones(c.min.saldo)}</b> el ${dd(c.min.fecha)}
       <div class="fl-simb"><button class="btn pri" data-fl="guardar">Guardar para todos</button><button class="btn sec" data-fl="descartar">Descartar</button></div></div>`;
     if (vista.tab === 'flujo') {
@@ -354,6 +354,8 @@
       }
       html += '</div><div class="nota">Igual que el Cash: Facturado y Presupuestado no descuentan salvo que los tildes. Los compromisos vencidos se cuentan hoy. Tocá un día para ver y mover sus pagos.</div>';
     } else if (vista.tab === 'res') html += resumen(c);
+    else if (vista.tab === 'pan') html += panorama(c);
+    else if (vista.tab === 'pvr') html += proyReal();
     else if (vista.tab === 'banco') html += financPorBanco();
     else html += compromisos();
     $('hMovs').innerHTML = html;
@@ -474,6 +476,113 @@
     if (info.length) html += seccion('r:info', 'Facturado y Presupuestado (informativo)', info.reduce((t, x) => t + x.monto, 0), barras(agrupar(info, (it) => COLS[it.col].n), 'r:infob', M), M);
     if (vista.per !== 'dia') html += seccion('r:dias', 'Día por día', fin - ini, rs.map((r) => `<div class="fl-d dd"><span>${nomDia(r.fecha)} ${dd(r.fecha)}</span><span class="num ${r.neto < 0 ? 'neg' : 'pos'}">${M(r.neto)}</span><span class="num b ${r.saldo < 0 ? 'neg' : 'pos'}">${M(r.saldo)}</span></div>`).join(''), M, 'Resultado del día y saldo al cierre.');
     return html;
+  }
+
+  // ---------- 18/12 PANORAMA: semanas de las próximas 26, entradas vs salidas, saldo, y las semanas que necesitan fondos ----------
+  const M = (v) => $$(v / 1e6, 1); // millones, para Panorama y Proyectado vs real
+  let colchon = (() => { try { return Number(localStorage.getItem('fl_colchon') || 0); } catch (e) { return 0; } })(); // millones
+  const lunesDe = (f) => { const x = new Date(f + 'T12:00:00'); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return isoDia(x); };
+  const etiq = (it) => (it.col === 'E' ? titulo(it.rubro || 'Otros') : it.col === 'G' ? 'Cheques · ' + titulo(it.rubro || 'Otros') : COLS[it.col].n);
+  function semanasDe(c) {
+    const sem = {}; let prev = c.ini;
+    for (const r of c.filas) {
+      const k = lunesDe(r.fecha), w = sem[k] = sem[k] || { d1: k, d2: r.fecha, ini: prev, ent: 0, fin_: 0, sal: 0, min: Infinity, fmin: null, fin: prev };
+      const ent = r.ing + Math.max(r.financ, 0); w.ent += ent; w.sal += r.neto - ent; w.d2 = r.fecha;
+      if (r.saldo < w.min) { w.min = r.saldo; w.fmin = r.fecha; } w.fin = r.saldo; prev = r.saldo;
+    }
+    return Object.values(sem).sort((a, b) => a.d1.localeCompare(b.d1)).slice(0, 26);
+  }
+  function graficoSem(ws, umbral) {
+    if (!ws.length) return '';
+    const W = 720, H = 230, PL = 46, PB = 18, PT = 8, bw = (W - PL) / ws.length;
+    const vals = ws.flatMap((w) => [w.ent, w.sal, w.min, w.fin, w.ini]).concat([0, umbral]);
+    const mx = Math.max(...vals), mn = Math.min(...vals), rg = mx - mn || 1;
+    const y = (v) => PT + ((mx - v) / rg) * (H - PT - PB), x0 = (i) => PL + i * bw;
+    const Mm = (v) => (v / 1e6).toLocaleString('es-AR', { maximumFractionDigits: 0 });
+    const ticks = [mx, 0, mn].filter((v, i, a) => a.indexOf(v) === i);
+    let g = '';
+    ws.forEach((w, i) => { if (w.min < umbral) g += `<rect x="${x0(i)}" y="${PT}" width="${bw}" height="${H - PT - PB}" class="gs-mal"><title>Semana del ${dd(w.d1)}: saldo mínimo ${Mm(w.min)} M el ${dd(w.fmin)}</title></rect>`; });
+    g += ticks.map((v) => `<line x1="${PL}" x2="${W}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}" class="${v === 0 ? 'g0' : 'gg'}"/><text x="${PL - 4}" y="${(y(v) + 3).toFixed(1)}" class="gm" text-anchor="end">${Mm(v)}</text>`).join('');
+    if (umbral) g += `<line x1="${PL}" x2="${W}" y1="${y(umbral).toFixed(1)}" y2="${y(umbral).toFixed(1)}" class="gu"/>`;
+    ws.forEach((w, i) => {
+      const bx = x0(i) + bw * 0.18, bwi = bw * 0.3;
+      g += `<rect x="${bx.toFixed(1)}" y="${y(w.ent).toFixed(1)}" width="${bwi.toFixed(1)}" height="${(y(0) - y(w.ent)).toFixed(1)}" class="gb-ent"><title>Semana del ${dd(w.d1)} · entradas ${Mm(w.ent)} M</title></rect>`;
+      g += `<rect x="${(bx + bwi + 1).toFixed(1)}" y="${y(0).toFixed(1)}" width="${bwi.toFixed(1)}" height="${(y(w.sal) - y(0)).toFixed(1)}" class="gb-sal"><title>Semana del ${dd(w.d1)} · salidas ${Mm(w.sal)} M</title></rect>`;
+    });
+    const pts = ws.map((w, i) => `${(x0(i) + bw / 2).toFixed(1)},${y(w.fin).toFixed(1)}`).join(' ');
+    g += `<polyline points="${pts}" class="gl"/>` + ws.map((w, i) => `<circle cx="${(x0(i) + bw / 2).toFixed(1)}" cy="${y(w.fin).toFixed(1)}" r="2.5" class="${w.fin < umbral ? 'gp-mal' : 'gp'}"><title>Saldo al ${dd(w.d2)}: ${Mm(w.fin)} M</title></circle>`).join('');
+    let ant = ''; ws.forEach((w, i) => { const m = w.d1.slice(5, 7); if (m !== ant) { ant = m; g += `<text x="${x0(i).toFixed(0)}" y="${H - 4}" class="gm">${['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'][+m - 1]}</text>`; } });
+    return `<svg class="graf gsem" viewBox="0 0 ${W} ${H}" role="img" aria-label="Entradas, salidas y saldo por semana">${g}</svg>
+      <div class="gley"><span><i class="c-ent"></i>Entradas</span><span><i class="c-sal"></i>Salidas</span><span><i class="c-sdo"></i>Saldo al cierre de la semana</span><span><i class="c-mal"></i>Semana que necesita fondos</span></div>`;
+  }
+  function panorama(c) {
+    const umbral = colchon * 1e6, ws = semanasDe(c), malas = ws.filter((w) => w.min < umbral);
+    const peor = ws.reduce((m, w) => (w.min < m.min ? w : m), ws[0] || { min: c.ini, fmin: hoy() });
+    const primera = malas[0];
+    let html = `<div class="mn-card"><div class="mn-l">Próximas 26 semanas · millones $ · arranca con ${vista.arranque === 'disp' ? 'el disponible (con acuerdos)' : 'el saldo de los bancos'}</div>
+      <div class="mn-grid g3">
+        <div><small>Saldo mínimo</small><b class="num ${peor.min < 0 ? 'neg' : 'pos'}">${M(peor.min)}</b><small>el ${dd(peor.fmin)}</small></div>
+        <div><small>Semanas a cubrir</small><b class="num ${malas.length ? 'neg' : 'pos'}">${malas.length}</b><small>${primera ? 'la primera: ' + dd(primera.d1) : 'ninguna'}</small></div>
+        <div><small>Fondos a conseguir (pico)</small><b class="num ${malas.length ? 'neg' : 'pos'}">${malas.length ? M(Math.max(...malas.map((w) => umbral - w.min))) : '0'}</b><small>para no bajar de ${M(umbral)}</small></div>
+      </div>
+      ${graficoSem(ws, umbral)}
+      <div class="fl-ops"><label>Saldo mínimo que quiero tener (millones) <input type="number" class="fl-q" style="width:110px" data-flcol="1" value="${colchon}" step="50"></label>
+        <span class="mn-src">Las semanas en rojo bajan de ese mínimo. Se recalcula con las fechas movidas y lo marcado como pagado.</span></div></div>`;
+    if (!malas.length) return html + `<div class="mn-nota">✓ Ninguna semana baja del mínimo en los próximos 6 meses.</div>`;
+    html += `<div class="mn-card"><div class="mn-l">Semanas que necesitan fondos · ordenadas por fecha</div>`;
+    for (const w of malas) {
+      const its = F.items.filter((it) => { const f = efectiva(it); return f >= w.d1 && f <= w.d2 && (COLS[it.col].saldo); });
+      const gr = agrupar(its, etiq);
+      const tA = c.filas.filter((r) => r.fecha >= w.d1 && r.fecha <= w.d2).reduce((t, r) => t + (r.T || 0) + r.drogs + r.estimados, 0);
+      const top = gr.slice(0, 3).map((g) => `${esc(g.lab)} ${M(g.v)}`).join(' · ');
+      html += `<div class="pan-s"><div><b>Semana del ${dd(w.d1)} al ${dd(w.d2)}</b>
+          <small>Saldo mínimo <b class="neg">${M(w.min)}</b> el ${nomDia(w.fmin)} ${dd(w.fmin)} · entran ${M(w.ent)} · salen ${M(w.sal)}</small>
+          <small>Lo más grande: ${top || '—'}${tA ? ` · impuestos, droguerías y estimados ${M(tA)}` : ''}</small></div>
+        <div class="pan-n"><small>Faltan</small><b class="num neg">${M(umbral - w.min)}</b><button class="lnk" data-fl="versem:${w.d1}">Ver semana</button></div></div>`;
+    }
+    return html + `<div class="mn-src">"Faltan" = lo que hay que conseguir (descuento de cheques, acuerdo, mover pagos) para que esa semana no baje del mínimo. Si se cubre una semana, las siguientes mejoran en lo mismo.</div></div>`;
+  }
+
+  // ---------- 18/12 PROYECTADO vs REAL: lo que el Cash proyectó que entrara cada día contra lo que entró y salió en los bancos ----------
+  const PR = { dias: 20, datos: null, cargando: false, por: 'dia' };
+  function proyReal() {
+    if (!PR.datos && !PR.cargando) cargarPR();
+    const sel = `<div class="fl-ops"><span>Período</span>${[[10, '2 semanas'], [20, '1 mes'], [45, 'desde el 18/11']].map(([n, l]) => `<button class="chip2" data-fl="prd:${n}" aria-pressed="${PR.dias === n}">${l}</button>`).join('')}
+      <button class="chip2" data-fl="prp:dia" aria-pressed="${PR.por === 'dia'}">Por día</button><button class="chip2" data-fl="prp:sem" aria-pressed="${PR.por === 'sem'}">Por semana</button>
+      ${PR.datos ? '<button class="lnk" data-fl="prx">Excel</button>' : ''}</div>`;
+    if (!PR.datos) return sel + '<div class="vacio">Trayendo los movimientos de los bancos…</div>';
+    const fs = PR.datos.filter((d) => d.fecha >= PR.datos[Math.max(0, PR.datos.length - PR.dias)].fecha);
+    let filas = fs;
+    if (PR.por === 'sem') { const g = {}; for (const d of fs) { const k = lunesDe(d.fecha), w = g[k] = g[k] || { fecha: k, sem: true, proy: 0, ent: 0, fin: 0, sal: 0, hasta: d.fecha, parcial: false }; w.proy += d.proy; w.ent += d.ent; w.fin += d.fin; w.sal += d.sal; w.hasta = d.fecha; w.parcial = w.parcial || d.parcial; } filas = Object.values(g); }
+    const t = fs.reduce((a, d) => ({ proy: a.proy + d.proy, ent: a.ent + d.ent, fin: a.fin + d.fin, sal: a.sal + d.sal }), { proy: 0, ent: 0, fin: 0, sal: 0 });
+    const pct = t.proy ? (t.ent / t.proy) * 100 : 0;
+    const fila = (d) => { const dif = d.ent - d.proy, neto = d.ent + d.fin + d.sal;
+      return `<tr><td>${d.sem ? `Sem. ${dd(d.fecha)}–${dd(d.hasta)}` : `${nomDia(d.fecha)} ${dd(d.fecha)}`}${d.parcial ? ' <small class="esp">(hoy, parcial)</small>' : ''}</td><td class="num">${M(d.proy)}</td><td class="num">${M(d.ent)}</td>
+        <td class="num ${dif < 0 ? 'neg' : 'pos'}">${dif > 0 ? '+' : ''}${M(dif)}${d.proy ? `<small>${((d.ent / d.proy) * 100).toFixed(0)}%</small>` : ''}</td><td class="num">${M(d.fin)}</td><td class="num neg">${M(d.sal)}</td><td class="num b ${neto < 0 ? 'neg' : 'pos'}">${M(neto)}</td></tr>`; };
+    return sel + `<div class="mn-card"><div class="mn-l">Ingresos: real contra lo proyectado en el Cash · millones $ · ${fs.length} días hábiles</div>
+      <div class="mn-big num ${t.ent - t.proy < 0 ? 'neg' : 'pos'}">${t.ent - t.proy > 0 ? '+' : ''}${M(t.ent - t.proy)}<small>M</small></div>
+      <div class="mn-grid g3"><div><small>Proyectado</small><b class="num">${M(t.proy)}</b></div><div><small>Entró</small><b class="num pos">${M(t.ent)}</b><small>${pct.toFixed(0)}% de lo proyectado</small></div><div><small>Salió</small><b class="num neg">${M(t.sal)}</b><small>financiación entrada ${M(t.fin)}</small></div></div></div>
+      <div class="pr-wrap"><table class="pr-t"><thead><tr><th>${PR.por === 'sem' ? 'Semana' : 'Día'}</th><th class="num">Ingreso proyectado</th><th class="num">Ingreso real</th><th class="num">Diferencia</th><th class="num">Financiación real</th><th class="num">Salidas reales</th><th class="num">Neto real</th></tr></thead>
+      <tbody>${filas.slice().reverse().map(fila).join('')}</tbody>
+      <tfoot>${fila({ fecha: 'Total', proy: t.proy, ent: t.ent, fin: t.fin, sal: t.sal }).replace(/<td>[^]*?<\/td>/, '<td><b>Total</b></td>')}</tfoot></table></div>
+      <div class="mn-src">Ingreso proyectado = columna de ingresos del Cash para ese día (el último Cash subido antes de ese día; lo pasado no se pisa). Ingreso real = Tarjetas, Obras Sociales, Efectivo, Cuentas Corrientes y Mercado Pago que entraron en los bancos (igual que el Informe diario). Financiación = descuentos de cheques y préstamos que entraron. Salidas = todos los egresos del Informe diario más financiación y préstamos pagados. No cuenta transferencias entre cuentas propias.</div>`;
+  }
+  async function cargarPR() {
+    PR.cargando = true;
+    try {
+      const h = hoy(), desde = sumar(h, -75);
+      const [proy, movs] = await Promise.all([todo('cash_proy', (q) => q.select('*').gte('fecha', desde).lte('fecha', h).order('fecha')), T.traerMovs(desde, h)]);
+      const dia = {}; const D = (f) => (dia[f] = dia[f] || { fecha: f, proy: 0, ent: 0, fin: 0, sal: 0, hayProy: false, hayMov: false });
+      for (const p of proy) { const d = D(p.fecha); d.proy = Number(p.ingresos || 0); d.hayProy = true; }
+      for (const m of movs) {
+        const g = T.grupoInf(m); if (!g) continue; const imp = Number(m.importe), d = D(m.fecha); d.hayMov = true;
+        if (g[0] === 'INGRESOS') d.ent += imp; else if (g[0] === 'FINANCIACIÓN' && imp > 0) d.fin += imp; else if (imp < 0) d.sal += imp;
+      }
+      const habil = (f) => { const w = new Date(f + 'T12:00:00').getDay(); return w > 0 && w < 6; };
+      const primero = proy.length ? proy[0].fecha : h;
+      PR.datos = Object.values(dia).filter((d) => d.fecha >= primero && (d.hayMov || (d.hayProy && habil(d.fecha)))).sort((a, b) => a.fecha.localeCompare(b.fecha)).map((d) => ({ ...d, parcial: d.fecha === h }));
+    } catch (e) { aviso('No se pudo armar proyectado vs real: ' + (e.message || e), true); PR.datos = []; }
+    PR.cargando = false; if (vista.tab === 'pvr') refrescar();
   }
 
   // cheques de financiación que vencen, por banco donde se vendieron, por día / semana / mes
@@ -754,6 +863,10 @@
     else if (k === 'abrirFlujo') abrir();
     else if (!F || !F.carga) return;
     else if (k === 'tab') { vista.tab = v; refrescar(); }
+    else if (k === 'versem') { vista.tab = 'res'; vista.per = 'semana'; vista.ref = v; refrescar(); }
+    else if (k === 'prd') { PR.dias = Number(v); refrescar(); }
+    else if (k === 'prp') { PR.por = v; refrescar(); }
+    else if (k === 'prx') { T.bajarExcel(`Proyectado_vs_real_${hoy().split('-').reverse().join('')}.xlsx`, [['Proyectado vs real', PR.datos.map((d) => ({ Fecha: T.comoFecha(d.fecha), 'Ingreso proyectado': d.proy, 'Ingreso real': d.ent, Diferencia: d.ent - d.proy, 'Financiación real': d.fin, 'Salidas reales': d.sal, 'Neto real': d.ent + d.fin + d.sal })), [11, 16, 16, 16, 16, 16, 16]]]); }
     else if (k === 'arr') { vista.arranque = v; refrescar(); }
     else if (k === 'modo') { vista.modo = v; refrescar(); }
     else if (k === 'per') { vista.per = v; vista.ref = null; refrescar(); }
@@ -772,6 +885,7 @@
     if (t.id === 'fCash') { const f = t.files[0]; t.value = ''; if (f) subirCash(f); return; }
     if (t.id === 'fVenta') { const f = t.files[0]; t.value = ''; if (f) subirVenta(f); return; }
     if (t.dataset.arcaInc) { guardarArca(t.dataset.arcaInc, { incluir: t.checked }); return; }
+    if (t.dataset.flcol) { colchon = Number(t.value || 0); try { localStorage.setItem('fl_colchon', String(colchon)); } catch (x) {} refrescar(); return; }
     if (t.dataset.arcaF && t.value) { guardarArca(t.dataset.arcaF, { fecha: t.value, incluir: true }); return; }
     if (!F || !F.carga) return;
     if (t.classList.contains('fl-f') && t.value) {
