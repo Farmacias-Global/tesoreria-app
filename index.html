@@ -244,7 +244,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 .gley{display:flex;flex-wrap:wrap;gap:12px;font-size:12px;color:var(--mut);margin:-2px 0 8px}.gley i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
 .gley .c-ent{background:#3ec7f4}.gley .c-sal{background:#dd287a}.gley .c-sdo{background:var(--ink);height:3px;vertical-align:3px}.gley .c-mal{background:rgba(255,107,129,.35)}
 .pan-s{display:flex;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}.pan-s small{display:block;color:var(--mut);margin-top:3px}
-.pan-n{text-align:right;flex:none}.pan-n small{display:block;color:var(--mut)}.pan-n b{font-size:18px;display:block}
+.pan-n{text-align:right;flex:none}.pan-op{margin:0 0 8px}.op-o{padding:8px 0;border-bottom:1px dashed var(--line)}.op-o small{display:block;color:var(--mut);margin-top:3px}.op-o .num{margin-left:6px}.pan-n small{display:block;color:var(--mut)}.pan-n b{font-size:18px;display:block}
 .pr-wrap{overflow-x:auto;margin:8px 0}.pr-t{width:100%;border-collapse:collapse;font-size:13px}
 .pr-t th,.pr-t td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}.pr-t th{color:var(--mut);font-weight:600;font-size:12px}
 .pr-t .num{text-align:right}.pr-t td small{display:block;color:var(--mut);font-size:11px}.pr-t tfoot td{font-weight:700;border-top:2px solid var(--line)}
@@ -292,7 +292,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 <script>
 {
 // versión: si en el servidor hay una más nueva, la app se recarga sola (el celu a veces guarda la vieja)
-const VERSION = '2026-12-18-1225';
+const VERSION = '2026-12-18-1240';
 const revisarVersion = () => fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.ok ? r.text() : '').then((v) => { v = v.trim();
   if (/access_token|error_description/.test(location.hash)) return; // volviendo del mail de confirmación: no recargar (se perdería el ingreso)
   if (v && v !== VERSION && sessionStorage.getItem('recargado') !== v) { sessionStorage.setItem('recargado', v); location.replace(location.pathname + '?v=' + v + location.hash); } }).catch(() => {});
@@ -856,6 +856,8 @@ let yo = '';
 sb.auth.getSession().then((r) => { yo = (r.data.session && r.data.session.user.email) || ''; }).catch(() => {});
 sb.auth.onAuthStateChange((ev, ses) => { yo = (ses && ses.user && ses.user.email) || ''; });
 window.TES = { leidoHoy: () => datos.some((c) => c.banco === 'Credicoop' && c.actualizado && isoDia(new Date(c.actualizado)) === isoDia(new Date())), actualizar: (b) => actualizar(b), sb, $, esc, $$, millones, isoDia, aviso, comoFecha, bajarExcel, usuario: () => yo, modo: () => modo, traerMovs: (d, h, c) => traerMovs(d, h, c),
+  // 18/12: acuerdos que quedan libres hoy, por banco y sociedad (disponible − saldo positivo)
+  acuerdosLibres: () => [...new Set(datos.map((c) => c.banco))].flatMap((b) => dispBanco(b).filas.filter((f) => f.ac > 0).map((f) => ({ banco: NOMBRE[b] || b, soc: f.s, libre: Math.max(0, Math.min(f.ac, f.disp - Math.max(f.saldo, 0))) }))).filter((x) => x.libre > 1).sort((a, b) => b.libre - a.libre),
   grupoInf: (m) => { const lab = categoria(m); if (!lab) return null; for (const [g, cats] of INFORME) if (cats.some((x) => x[0] === lab)) return [g, lab]; return null; },
   ultimaAct: () => hora(datos.map((c) => c.actualizado).filter(Boolean).sort().pop()),
   totales: () => { const pesos = datos.filter((c) => !usd(c)); const bs = [...new Set(datos.map((c) => c.banco))];

@@ -535,6 +535,7 @@
       <div class="fl-ops"><label>Saldo mínimo que quiero tener (millones) <input type="number" class="fl-q" style="width:110px" data-flcol="1" value="${colchon}" step="50"></label>
         <span class="mn-src">Las semanas en rojo bajan de ese mínimo. Se recalcula con las fechas movidas y lo marcado como pagado.</span></div></div>`;
     if (!malas.length) return html + `<div class="mn-nota">✓ Ninguna semana baja del mínimo en los próximos 6 meses.</div>`;
+    const acuLib = vista.arranque === 'saldo' ? T.acuerdosLibres() : [];
     html += `<div class="mn-card"><div class="mn-l">Semanas que necesitan fondos · ordenadas por fecha</div>`;
     for (const w of malas) {
       const its = F.items.filter((it) => { const f = efectiva(it); return f >= w.d1 && f <= w.d2 && (COLS[it.col].saldo); });
@@ -544,9 +545,37 @@
       html += `<div class="pan-s"><div><b>Semana del ${dd(w.d1)} al ${dd(w.d2)}</b>
           <small>Saldo mínimo <b class="neg">${M(w.min)}</b> el ${nomDia(w.fmin)} ${dd(w.fmin)} · entran ${M(w.ent)} · salen ${M(w.sal)}</small>
           <small>Lo más grande: ${top || '—'}${tA ? ` · impuestos, droguerías y estimados ${M(tA)}` : ''}</small></div>
-        <div class="pan-n"><small>Faltan</small><b class="num neg">${M(umbral - w.min)}</b><button class="lnk" data-fl="versem:${w.d1}">Ver semana</button></div></div>`;
+        <div class="pan-n"><small>Faltan</small><b class="num neg">${M(umbral - w.min)}</b><button class="lnk" data-fl="versem:${w.d1}">Ver semana</button></div></div>
+        ${opciones(w, umbral - w.min, ws, umbral, acuLib)}`;
     }
     return html + `<div class="mn-src">"Faltan" = lo que hay que conseguir (descuento de cheques, acuerdo, mover pagos) para que esa semana no baje del mínimo. Si se cubre una semana, las siguientes mejoran en lo mismo.</div></div>`;
+  }
+
+  // 18/12: opciones para conseguir la plata de una semana en rojo, con lo que sabe la app
+  // (acuerdos libres, venta de cheques con su fecha límite, pagos que se podrían correr). Son sugerencias: la decisión es de Tesorería.
+  const FIJO = /IMPUEST|SUELD|CARGA|PRESTAM|AFIP|ARCA|IIBB|INGRESOS BRUTOS|SINDIC|\bART\b|SICORE|\bIVA\b|GANANC|SEGURO|VEP|AGUINALDO|SAC\b|LEASING|TARJETA/i;
+  function opciones(w, falta, ws, umbral, acuLib) {
+    const habiles = F.dias.map((d) => d.fecha), h = hoy();
+    const i = habiles.indexOf(w.fmin), lim = i >= 2 ? habiles[i - 2] : h;
+    const fac = Number(F.carga.factor || 0.88), nominal = falta / fac;
+    const libre = acuLib.reduce((t, a) => t + a.libre, 0);
+    const sig = ws.find((x) => x.d1 > w.d2 && x.min >= umbral);
+    const movibles = F.items.filter((it) => { const f = efectiva(it); return f >= h && f <= w.fmin && COLS[it.col].saldo && (it.col === 'J' || (it.col === 'E' && !FIJO.test((it.rubro || '') + ' ' + (it.proveedor || '')))); })
+      .sort((a, b) => a.monto - b.monto).slice(0, 6);
+    const flex = vista.fact ? F.items.filter((it) => it.col === 'L' && /FLEX/i.test(it.rigidez || '') && efectiva(it) >= h && efectiva(it) <= w.fmin).sort((a, b) => a.monto - b.monto).slice(0, 4) : [];
+    const totMov = movibles.concat(flex).reduce((t, x) => t + x.monto, 0);
+    const fila = (it) => `<div class="fl-it"><div class="fl-itx"><b>${esc(it.proveedor)}</b><small>${esc(COLS[it.col].n)} · ${esc(it.rubro || '')}${it.rigidez ? ' · ' + esc(it.rigidez) : ''} · hoy al ${dd(efectiva(it))}</small></div><span class="num neg">${M(it.monto)}</span>
+      <input type="date" class="fl-f" data-clave="${esc(it.clave)}" value="${efectiva(it)}" title="Mover (simulación: después tocá Guardar para todos)"></div>`;
+    const id = 'pan-op:' + w.d1;
+    return `<details class="mn-g pan-op" data-g="${id}" ${abiertosMn.has(id) ? 'open' : ''}><summary><span>Opciones para cubrir ${M(falta)} M</span></summary><div class="mn-its">
+      ${acuLib.length ? `<div class="op-o"><b>1 · Acuerdos en cuenta corriente</b> <span class="num">${M(libre)} M libres hoy</span>${libre >= falta ? ' <span class="pos">alcanzan</span>' : ` <span class="neg">no alcanzan (cubren ${Math.round((libre / falta) * 100)}%)</span>`}
+        <small>${acuLib.slice(0, 5).map((a) => `${esc(a.banco)} ${esc(a.soc)} ${M(a.libre)}`).join(' · ')}${acuLib.length > 5 ? ` · y ${acuLib.length - 5} más` : ''}</small></div>` : ''}
+      <div class="op-o"><b>${acuLib.length ? 2 : 1} · Venta de cheques (financiación)</b> <span class="num">≈ ${M(nominal)} M nominales</span>
+        <small>Para que entren ${M(falta)} M (${Math.round(fac * 100)}% del nominal, 2 días hábiles después) hay que venderlos a más tardar el <b>${nomDia(lim)} ${dd(lim)}</b>${lim <= h ? ' — <b class="neg">ya es hoy</b>' : ''}. Ojo con la fecha de pago de esos cheques: que caiga en una semana holgada${sig ? ` (la próxima sin rojo es la del ${dd(sig.d1)})` : ''}, si no se traslada el problema.</small></div>
+      <div class="op-o"><b>${acuLib.length ? 3 : 2} · Correr pagos</b> ${totMov ? `<span class="num">${M(totMov)} M candidatos</span>` : '<span class="mn-src">no hay pagos que parezcan movibles antes del ' + dd(w.fmin) + '</span>'}
+        ${totMov ? `<small>Mercadería aprobada y otros egresos que no son impuestos, sueldos, préstamos ni cheques, con fecha hasta el ${dd(w.fmin)}${sig ? `. Para que no caigan en otra semana en rojo, movelos al ${dd(sig.d1)} o después` : ''}. Al cambiar la fecha se simula; si sirve, "Guardar para todos".</small>${movibles.concat(flex).map(fila).join('')}` : ''}
+        ${!vista.fact ? '<small>La mercadería facturada con rigidez FLEX no se cuenta porque "sumar Facturado" está apagado (pestaña Tabla).</small>' : ''}</div>
+    </div></details>`;
   }
 
   // ---------- 18/12 PROYECTADO vs REAL: lo que el Cash proyectó que entrara cada día contra lo que entró y salió en los bancos ----------
