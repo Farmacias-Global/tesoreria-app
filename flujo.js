@@ -235,10 +235,15 @@
 
   // ---------- cálculo ----------
   // clave estable de un cheque (no tildados F/G): sociedad + número. Si no tiene número, la clave del Cash.
+  // 18/12: el resto (sueldos, impuestos, mercadería…) por proveedor + número + vencimiento, sin el importe (puede cambiar de un Cash a otro)
+  const U = (x) => String(x || '').trim().toUpperCase();
   function estable(it) {
     const n = String(it.nro || '').replace(/\D/g, '').replace(/^0+/, '');
-    return (it.col === 'F' || it.col === 'G') && n.length >= 5 ? ['CH', String(it.soc || '').trim().toUpperCase(), n].join('|') : it.clave;
+    if (it.col === 'F' || it.col === 'G') return n.length >= 5 ? ['CH', U(it.soc), n].join('|') : it.clave;
+    if (it.origen === 'compras') return ['CO', U(it.nro), U(it.cuit)].join('|');
+    return ['EG', it.col, U(it.proveedor), U(it.rubro), U(it.nro), it.vence || ''].join('|');
   }
+  const esCheque = (it) => it.col === 'F' || it.col === 'G';
   function fechaDe(it) { return sim[it.clave] || (F.fx[it.clave] && F.fx[it.clave].fecha) || it.fecha; }
   // 15/12 (Carla): un cheque que tenía que debitarse y no entró pasa solo al próximo día hábil.
   // Los de hoy pasan recién cuando el robot ya leyó los movimientos de hoy (si no, todavía pueden entrar).
@@ -364,17 +369,17 @@
       <span class="num ${it.monto < 0 ? 'neg' : ''}">${$$(it.monto, 0)}</span>
       <input type="date" class="fl-f" data-clave="${esc(it.clave)}" value="${f}" aria-label="Fecha de pago">
       ${movida ? `<button class="lnk" data-fl="orig:${esc(it.clave)}" title="Volver a la fecha del Cash">↺</button>` : ''}
-      ${it.col === 'F' || it.col === 'G' ? `<button class="lnk fl-ign" data-fl="ign:${esc(it.clave)}" title="No va a entrar: sacarlo del flujo">Ignorar</button>` : ''}</div>`;
+      ${esCheque(it) ? `<button class="lnk fl-ign" data-fl="ign:${esc(it.clave)}" title="No va a entrar: sacarlo del flujo">Ignorar</button>` : `<button class="lnk fl-ign" data-fl="ign:${esc(it.clave)}" title="Ya se pagó: sacarlo del flujo">Ya pagado</button>`}</div>`;
   }
   // 18/12 Carla: cheques que ya no van a entrar → ignorados (para todos, y se mantiene con los Cash que se suban después)
   async function ignorar(c, si) {
     try {
       if (si) {
         const it = F.items.find((i) => i.clave === c); if (!it) return;
-        const fila = { clave: estable(it), proveedor: it.proveedor, nro: it.nro, soc: it.soc, monto: it.monto, fecha_cash: it.fecha, usuario: T.usuario(), actualizado: new Date().toISOString() };
+        const fila = { clave: estable(it), proveedor: it.proveedor, nro: it.nro, soc: it.soc, monto: it.monto, fecha_cash: it.fecha, nota: esCheque(it) ? 'ignorado' : 'pagado', usuario: T.usuario(), actualizado: new Date().toISOString() };
         const { error } = await sb.from('cash_ignorado').upsert(fila); if (error) throw error;
         F.items = F.items.filter((i) => i !== it); delete sim[c]; (F.ignorados = F.ignorados || []).push({ ...it, ign: fila });
-        aviso(`Ignorado: ${it.proveedor} ${it.nro ? '· ' + it.nro : ''}. Ya no cuenta en el flujo (para todos).`, true);
+        aviso(`${esCheque(it) ? 'Ignorado' : 'Ya pagado'}: ${it.proveedor} ${it.nro ? '· ' + it.nro : ''}. Ya no cuenta en el flujo (para todos).`, true);
       } else {
         const it = (F.ignorados || []).find((i) => i.clave === c); if (!it) return;
         const { error } = await sb.from('cash_ignorado').delete().in('clave', [estable(it), it.clave]); if (error) throw error;
@@ -492,8 +497,8 @@
       const pg = F.pagados || [];
     let html = (pg.length ? `<details class="fl-pg"><summary><b>${pg.length} cheque${pg.length > 1 ? 's' : ''} del Cash ya debitado${pg.length > 1 ? 's' : ''} en el banco (${millones(pg.reduce((t, x) => t + x.monto, 0))}).</b> Pasan a PAGO solos y no se cuentan en el flujo.</summary>
       ${pg.map((it) => `<div class="fl-it"><div class="fl-itx"><b>${esc(it.proveedor)}</b><small>${esc(it.rubro)} · ${esc(it.nro)} · Cash ${dd(it.fecha)} → <span class="fl-bco">debitado ${dd(it.pago.fecha)} en ${esc(it.pago.banco)} ${esc(it.pago.sociedad || '')}</span></small></div><span class="num neg">${$$(it.monto, 0)}</span></div>`).join('')}</details>` : '')
-      + ((F.ignorados || []).length ? `<details class="fl-pg"><summary><b>${F.ignorados.length} cheque${F.ignorados.length > 1 ? 's' : ''} ignorado${F.ignorados.length > 1 ? 's' : ''} (${millones(F.ignorados.reduce((t, x) => t + x.monto, 0))}).</b> No se cuentan en el flujo, aunque vuelvan a venir en el Cash.</summary>
-      ${F.ignorados.map((it) => `<div class="fl-it"><div class="fl-itx"><b>${esc(it.proveedor)}</b><small>${esc(it.rubro)}${it.nro ? ' · ' + esc(it.nro) : ''}${it.soc ? ' · ' + esc(it.soc) : ''} · Cash ${dd(it.fecha)} · ignorado por ${esc(String(it.ign.usuario || '').split('@')[0])}</small></div><span class="num neg">${$$(it.monto, 0)}</span><button class="lnk" data-fl="reinc:${esc(it.clave)}">Volver a incluir</button></div>`).join('')}</details>` : '')
+      + ((F.ignorados || []).length ? `<details class="fl-pg"><summary><b>${F.ignorados.length} compromiso${F.ignorados.length > 1 ? 's' : ''} ignorado${F.ignorados.length > 1 ? 's' : ''} o ya pagado${F.ignorados.length > 1 ? 's' : ''} (${millones(F.ignorados.reduce((t, x) => t + x.monto, 0))}).</b> No se cuentan en el flujo, aunque vuelvan a venir en el Cash.</summary>
+      ${F.ignorados.map((it) => `<div class="fl-it"><div class="fl-itx"><b>${esc(it.proveedor)}</b><small>${esc(COLS[it.col].n)} · ${esc(it.rubro)}${it.nro ? ' · ' + esc(it.nro) : ''}${it.soc ? ' · ' + esc(it.soc) : ''} · Cash ${dd(it.fecha)} · ${it.ign.nota === 'pagado' ? 'marcado pagado' : 'ignorado'} por ${esc(String(it.ign.usuario || '').split('@')[0])}</small></div><span class="num neg">${$$(it.monto, 0)}</span><button class="lnk" data-fl="reinc:${esc(it.clave)}">Volver a incluir</button></div>`).join('')}</details>` : '')
       + `<div class="fl-ops"><input class="fl-q" data-flq="1" placeholder="Buscar proveedor, rubro, número…" value="${esc(vista.filtro)}">
       <select data-fls="1"><option value="">Todos</option>${Object.entries(COLS).map(([k, v]) => `<option value="${k}" ${vista.col === k ? 'selected' : ''}>${v.n}</option>`).join('')}</select></div>
       <div class="fl-meta">${xs.length} compromisos · total <b class="num">${millones(tot)}</b>${venc.length ? ` · <b class="neg">${venc.length} vencidos (${millones(venc.reduce((t, x) => t + x.monto, 0))})</b>` : ''}</div>`;
@@ -528,8 +533,8 @@
     const comp = F.items.map((it) => ({ 'Fecha Cash': T.comoFecha(it.fecha), 'Fecha app': T.comoFecha(fechaDe(it)), Movida: fechaDe(it) !== it.fecha ? (sim[it.clave] ? 'simulada' : 'guardada') : '',
       Columna: COLS[it.col].n, Rubro: it.rubro, Proveedor: it.proveedor, 'N°': it.nro, Sociedad: it.soc, Monto: it.monto, Vence: it.vence ? T.comoFecha(it.vence) : '', Rigidez: it.rigidez, Tope: it.tope ? T.comoFecha(it.tope) : '', Situación: it.situacion }));
     const pag = (F.pagados || []).map((it) => ({ 'Fecha Cash': T.comoFecha(it.fecha), Debitado: T.comoFecha(it.pago.fecha), Banco: it.pago.banco, Sociedad: it.pago.sociedad, Proveedor: it.proveedor, 'N° cheque': it.nro, Monto: it.monto }));
-    const ig = (F.ignorados || []).map((it) => ({ 'Fecha Cash': T.comoFecha(it.fecha), Proveedor: it.proveedor, 'N° cheque': it.nro, Sociedad: it.soc, Monto: it.monto, 'Ignorado por': String(it.ign.usuario || '').split('@')[0] }));
-    T.bajarExcel(`Flujo_${hoy().split('-').reverse().join('')}.xlsx`, [['Ya debitados', pag, [11, 11, 12, 9, 36, 14, 16]], ...(ig.length ? [['Ignorados', ig, [11, 36, 14, 9, 16, 14]]] : []), ['Flujo', flujo, [11, 6, 16, 16, 14, 16, 18, 16, 18, 20, 16, 18, 16, 18]], ['Compromisos', comp, [11, 11, 9, 30, 22, 36, 16, 9, 16, 11, 14, 11, 16]]]);
+    const ig = (F.ignorados || []).map((it) => ({ 'Fecha Cash': T.comoFecha(it.fecha), Columna: COLS[it.col].n, Rubro: it.rubro, Proveedor: it.proveedor, 'N°': it.nro, Sociedad: it.soc, Monto: it.monto, Estado: it.ign.nota === 'pagado' ? 'Ya pagado' : 'Ignorado', Por: String(it.ign.usuario || '').split('@')[0] }));
+    T.bajarExcel(`Flujo_${hoy().split('-').reverse().join('')}.xlsx`, [['Ya debitados', pag, [11, 11, 12, 9, 36, 14, 16]], ...(ig.length ? [['Ignorados y pagados', ig, [11, 24, 18, 36, 14, 9, 16, 11, 14]]] : []), ['Flujo', flujo, [11, 6, 16, 16, 14, 16, 18, 16, 18, 20, 16, 18, 16, 18]], ['Compromisos', comp, [11, 11, 9, 30, 22, 36, 16, 9, 16, 11, 14, 11, 16]]]);
   }
 
   // ---------- "¿Qué tengo para mañana?" (pantalla principal, 14/12) ----------
@@ -576,7 +581,7 @@
       ${GRUPOS.filter(([k]) => k !== 'F').map(([k, lab]) => grupo(lab, its.filter((it) => it.col === k), k === 'G' && its.some((it) => it.col === 'G') ? `<small class="mn-pb">${agrupar(its.filter((it) => it.col === 'G'), emisorLab).map((x) => `${esc(x.lab)} ${M(x.v)}`).join(' · ')}</small>` : '')).join('')}
       ${grupo('Compras a proveedores', its.filter((it) => it.col === 'L' || it.col === 'M'), ' <small>· informativas</small>')}
       ${r.T ? `<div class="mn-g1"><span>Impuestos ARCA (elegidos)</span><b class="num neg">${M(r.T)}</b></div>` : ''}${r.drogs ? `<div class="mn-g1"><span>Droguerías</span><b class="num neg">${M(r.drogs)}</b></div>` : ''}${r.estimados ? `<div class="mn-g1"><span>Egresos estimados</span><b class="num neg">${M(r.estimados)}</b></div>` : ''}
-      ${(F.ignorados || []).length ? `<div class="mn-nota">${F.ignorados.length} cheque${F.ignorados.length > 1 ? 's' : ''} ignorado${F.ignorados.length > 1 ? 's' : ''} (${M(F.ignorados.reduce((t, x) => t + x.monto, 0))} M): no se cuentan. Para volver a incluirlos: Cash → Compromisos.</div>` : ''}
+      ${(F.ignorados || []).length ? `<div class="mn-nota">${F.ignorados.length} compromiso${F.ignorados.length > 1 ? 's' : ''} ignorado${F.ignorados.length > 1 ? 's' : ''} o ya pagado${F.ignorados.length > 1 ? 's' : ''} (${M(F.ignorados.reduce((t, x) => t + x.monto, 0))} M): no se cuentan. Para volver a incluirlos: Cash → Compromisos.</div>` : ''}
       ${(F.pagados || []).length ? `<div class="mn-nota">✓ ${F.pagados.length} cheque${F.pagados.length > 1 ? 's' : ''} del Cash ya ${F.pagados.length > 1 ? 'figuran debitados' : 'figura debitado'} en el banco (${M(F.pagados.reduce((t, x) => t + x.monto, 0))} M): pasan a PAGO solos y no se cuentan. Detalle en Cash → Compromisos.</div>` : ''}
       <div class="mn-nota">Compromisos del próximo día hábil según el Cash. Montos en millones de $. Tocá un grupo para ver los pagos y cambiarles la fecha.</div>
       <div class="mn-src">Fuente: Cash ${esc(cg.archivo || '')} (subido ${esc(ddy(String(cg.subido_en).slice(0, 10)))} ${esc(String(cg.subido_en).slice(11, 16))}) · saldo proyectado desde ${vista.arranque === 'disp' ? 'el disponible' : 'el saldo'} de los bancos${sb0 ? ' actualizado ' + esc(sb0) : ''}.
