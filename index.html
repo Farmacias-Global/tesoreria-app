@@ -292,7 +292,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 <script>
 {
 // versión: si en el servidor hay una más nueva, la app se recarga sola (el celu a veces guarda la vieja)
-const VERSION = '2026-12-18-1645';
+const VERSION = '2026-12-18-1710';
 const revisarVersion = () => fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.ok ? r.text() : '').then((v) => { v = v.trim();
   if (/access_token|error_description/.test(location.hash)) return; // volviendo del mail de confirmación: no recargar (se perdería el ingreso)
   if (v && v !== VERSION && sessionStorage.getItem('recargado') !== v) { sessionStorage.setItem('recargado', v); location.replace(location.pathname + '?v=' + v + location.hash); } }).catch(() => {});
@@ -956,7 +956,6 @@ main>.vacio{column-span:all}
   .logo img{height:34px;margin:-4px 0}.area{display:none}
   .top{gap:4px}.top>div:last-child,.top{flex-wrap:wrap}
   .salir{font-size:13px;padding:6px 7px}
-  #btnIA{background:var(--azul);color:#fff;border-radius:999px;padding:6px 12px}
   .vistas{gap:2px}.vistas button{flex:0 0 auto;white-space:nowrap;padding:8px 12px}
   .mn-grid b{font-size:17px}.mn-big{font-size:34px}
   .mn-grid.g3{grid-template-columns:1fr 1fr}
