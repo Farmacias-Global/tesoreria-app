@@ -588,7 +588,36 @@
         <button class="lnk" data-fl="subir">Subir Cash nuevo</button><button class="lnk" data-fl="venta">Subir Venta de cheques${F.venta ? '' : ' (para ver el banco de cada cheque)'}</button></div>
     </div>`;
   }
-  let filtroImp = 'venc';
+  let filtroImp = 'venc', vistaPlan = 'porv';
+  // 18/12 Carla: cuota de plan pagada según "Ver Pagos" de Mis Facilidades
+  // ARCA dice "Cuota Cancelada" (paga) o "Cuota Impaga"; si hay estado manda el estado
+  const cuotaPaga = (c) => (c.estado ? /cancel|pagad|abonad|imputad/i.test(c.estado) && !/impag/i.test(c.estado) : !!c.pagado);
+  const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+  const nomMes = (ym) => MESES[+ym.slice(5, 7) - 1] + ' ' + ym.slice(0, 4);
+  // vista por mes de vencimiento REAL (no la fecha en que se va a pagar): pagadas, pendientes y por vencer de cada mes
+  function planesPorMes(A, h, M, tot) {
+    const todas = (A.cuotas || []).filter((c) => c.vence);
+    const conDato = todas.some((c) => c.estado != null || c.pagado);
+    const pend = (c) => !cuotaPaga(c);
+    const mesH = h.slice(0, 7), hasta = sumar(h, 190).slice(0, 7);
+    const meses = [...new Set(todas.map((c) => c.vence.slice(0, 7)))].sort()
+      .filter((m) => m <= hasta && (m >= mesH || todas.some((c) => c.vence.slice(0, 7) === m && pend(c))));
+    const viejas = todas.filter((c) => c.vence.slice(0, 7) < mesH && pend(c));
+    let html = `<div class="mn-nota">${conDato ? `Vencimiento real de cada cuota (Mis Facilidades) y si figura pagada en "Ver Pagos". Se muestran los meses anteriores solo si tienen cuotas sin pago.` : `<b>Todavía no está el dato de qué cuotas se pagaron.</b> Tocá "Actualizar MIS FAC": el robot ahora lee "Ver Pagos" de cada plan.`}</div>`;
+    if (conDato) html += `<div class="mn-card"><div class="mn-l">Cuotas de meses anteriores sin pago · millones $</div><div class="mn-big num ${viejas.length ? 'neg' : ''}">${M(-tot(viejas))}<small>M</small></div>
+      <div class="mn-src">${viejas.length ? `${viejas.length} cuota${viejas.length > 1 ? 's' : ''} de ${new Set(viejas.map((c) => c.soc + c.plan)).size} plan${new Set(viejas.map((c) => c.soc + c.plan)).size > 1 ? 'es' : ''}` : 'Ninguna: todos los meses anteriores están pagos.'}</div></div>`;
+    for (const m of meses) {
+      const cs = todas.filter((c) => c.vence.slice(0, 7) === m).sort((a, b) => a.vence.localeCompare(b.vence) || a.soc.localeCompare(b.soc));
+      const pg = cs.filter(cuotaPaga), pn = cs.filter(pend), id = 'mfm:' + m;
+      const vencidas = pn.filter((c) => (c.vence2 || c.vence) < h);
+      html += `<details class="mn-g" data-g="${id}" ${abiertosMn.has(id) ? 'open' : ''}><summary><span>${esc(nomMes(m))} <small>(${cs.length} cuotas${conDato ? ` · ${pg.length} pagas` : ''}${vencidas.length ? ` · <b class="neg">${vencidas.length} sin pago</b>` : ''})</small></span><b class="num neg">${M(-tot(conDato ? pn : cs))}</b></summary>
+        <div class="mn-its">${cs.map((c) => {
+          const paga = cuotaPaga(c), venc = (c.vence2 || c.vence) < h, en2 = !paga && c.vence < h && c.vence2 && c.vence2 >= h;
+          const est = !conDato ? '' : paga ? `<span class="pos">pagada${c.pagado ? ' ' + dd(c.pagado) : ''}</span>` : venc ? '<b class="neg">sin pago</b>' : en2 ? `<span class="esp">pendiente · 2º vto ${dd(c.vence2)}</span>` : 'por vencer';
+          return `<div class="ar-r"><div class="fl-itx"><b>${esc(c.soc)} · plan ${esc(c.plan)} · cuota ${esc(c.cuota)}${c.cant_cuotas && /^\d+$/.test(c.cuota) ? '/' + c.cant_cuotas : ''}</b><small>${esc((c.tipo || '').replace(/^RG \d+ - /, ''))} · vence ${dd(c.vence)}${est ? ' · ' + est : ''}</small></div><span class="num ${paga ? '' : 'neg'}">${$$(-c.deuda, 0)}</span></div>`; }).join('')}</div></details>`;
+    }
+    return html;
+  }
   async function pintarImpuestos() {
     const box = $('impuestos'); if (!box || box.hidden) return;
     if (!F) { box.innerHTML = '<div class="vacio">Cargando…</div>'; try { cargando = cargando || cargarDatos(); const x = await cargando; F = F || x; } catch (e) { box.innerHTML = `<div class="vacio">No se pudo leer (${esc(e.message || e)}).</div>`; return; } finally { cargando = null; } }
@@ -635,8 +664,12 @@
       const ultM = (A.mfLeido || []).map((r) => r.leido).sort().pop() || '';
       html += `<div class="mn-card" style="margin-top:14px"><div class="mn-l">Planes de pago · Mis Facilidades · cuotas por vencer · millones $</div><div class="mn-big num neg">${M(-tot(cpv))}<small>M</small></div>
         <div class="mn-grid g3"><div><small>Próximos 30 días</small><b class="num neg">${M(-tot(en30))}</b></div><div><small>Cuotas</small><b class="num">${cpv.length}</b></div><div><small>En el flujo</small><b class="num neg">${M(-tot(incC))}</b></div></div>
-        <div class="mn-src">Planes vigentes leídos ${esc(ultM.slice(8, 10) + '/' + ultM.slice(5, 7) + ' ' + ultM.slice(11, 16))}</div></div>`;
-      for (const soc of [...new Set(cpv.map((c) => c.soc))].sort()) {
+        ${(() => { const cd = (A.cuotas || []).some((c) => c.estado != null), imp = cd ? (A.cuotas || []).filter((c) => (c.vence2 || c.vence) < h && !cuotaPaga(c)) : [];
+          return imp.length ? `<div class="mn-ap"><span class="neg">Cuotas vencidas sin pago en ARCA (${imp.length}, ${[...new Set(imp.map((c) => c.vence.slice(0, 7)))].sort().map(nomMes).join(', ')})</span><span class="num neg">${M(-tot(imp))} M</span></div>` : ''; })()}
+        <div class="mn-src">Planes vigentes leídos ${esc(ultM.slice(8, 10) + '/' + ultM.slice(5, 7) + ' ' + ultM.slice(11, 16))}</div></div>
+        <div class="fl-ops"><button class="chip2" data-plv="porv" aria-pressed="${vistaPlan === 'porv'}">Por vencer · para el flujo</button><button class="chip2" data-plv="mes" aria-pressed="${vistaPlan === 'mes'}">Por mes de vencimiento</button></div>`;
+      if (vistaPlan === 'mes') html += planesPorMes(A, h, M, tot);
+      else for (const soc of [...new Set(cpv.map((c) => c.soc))].sort()) {
         const rr = cpv.filter((c) => c.soc === soc).sort((a, b) => a.vto.localeCompare(b.vto) || a.plan.localeCompare(b.plan)), id = 'mf:' + soc;
         html += `<details class="mn-g" data-g="${id}" ${abiertosMn.has(id) ? 'open' : ''}><summary><span>${esc(soc)} <small>(${new Set(rr.map((c) => c.plan)).size} planes, ${rr.length} cuotas) · próxima ${dd(rr[0].vto)}</small></span><b class="num neg">${M(-tot(rr))}</b></summary>
           <div class="mn-its">${rr.map(filaC).join('')}</div></details>`;
@@ -659,7 +692,7 @@
       Nota: r.soc === 'TF' ? 'Tesorería solo paga SICORE' : '' }));
     const pl = (A.cuotas || []).map((c) => { const e = A.elec[c.clave];
       return { Sociedad: c.soc, CUIT: c.cuit, Plan: c.plan, Tipo: c.tipo, Presentación: fx(c.presentacion), Cuota: c.cuota, 'Cant. cuotas': c.cant_cuotas, Capital: Number(c.capital || 0), Interés: Number(c.interes || 0), Total: c.deuda, Vencimiento: fx(c.vence),
-        '2º vto': fx(c.vence2), 'Total 2º vto': c.total2 != null ? Number(c.total2) : '', Situación: c.vence >= h ? 'Por vencer' : 'Vencida (debitada)', 'En el flujo': e && e.incluir ? 'sí' : '', 'Fecha en el flujo': e && e.incluir ? fx(e.fecha || c.vence) : '' }; });
+        '2º vto': fx(c.vence2), 'Total 2º vto': c.total2 != null ? Number(c.total2) : '', Situación: cuotaPaga(c) ? 'Pagada' + (c.pagado ? ' ' + fx(c.pagado) : '') : (c.vence2 || c.vence) >= h ? 'Por vencer' : (c.estado != null || (A.cuotas || []).some((x) => x.estado != null) ? 'Sin pago' : 'Vencida'), 'Estado ARCA': c.estado || '', 'En el flujo': e && e.incluir ? 'sí' : '', 'Fecha en el flujo': e && e.incluir ? fx(e.fecha || c.vence) : '' }; });
     T.bajarExcel(`Impuestos_ARCA_${h.split('-').reverse().join('')}.xlsx`, [['Detalle', det, [9, 13, 34, 10, 26, 7, 16, 12, 10, 11, 22, 10, 14]], ['Planes de pago', pl, [9, 13, 10, 34, 12, 12, 8, 14, 14, 14, 12, 12, 14, 18, 10, 14]], ['Resumen por sociedad', res, [9, 13, 16, 16, 16, 16, 11, 26]]]);
   }
   async function guardarArca(clave, cambios) {
@@ -691,6 +724,7 @@
   // ---------- eventos ----------
   document.addEventListener('click', (e) => {
     const ti = e.target.closest('[data-imp]'); if (ti) { filtroImp = ti.dataset.imp; pintarImpuestos(); return; }
+    const tp = e.target.closest('[data-plv]'); if (tp) { vistaPlan = tp.dataset.plv; pintarImpuestos(); return; }
     const t = e.target.closest('[data-fl]'); if (!t) return;
     const [k, v] = t.dataset.fl.split(/:(.*)/s);
     if (k === 'arcaAct') { T.actualizar('ARCA'); return; }
