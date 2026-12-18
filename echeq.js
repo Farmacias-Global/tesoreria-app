@@ -198,26 +198,49 @@
   // 18/12 Carla: la OP autoriza la factura (bruto) y el cheque sale neto de retenciones. Se acepta un cheque MENOR que lo autorizado
   // hasta RET_MAX (15%), con la misma fecha de pago y el mismo CUIT de beneficiario (si la OP no trae CUIT, no se acepta). Queda a la vista.
   const RET_MAX = 0.15;
+  // 18/12 Carla: Ailin puede pagar por factura o agrupado por proveedor. La OP autoriza por proveedor + fecha (suma de facturas),
+  // así que se acepta UN cheque por ese total o VARIOS cheques al mismo CUIT y fecha que lo sumen (con retenciones, hasta RET_MAX menos).
   function comparar(filas, aut) {
-    const probs = [], avisos = [], usados = new Set();
-    for (const r of filas) {
-      // 16/12 Carla: el número de cheque es indistinto; tiene que coincidir importe, fecha de pago y beneficiario
-      const igual = (x) => Math.abs(Number(x.importe) - r.importe) < 0.005 && x.fecha_pago === r.fecha_pago && (!digitos(x.beneficiario_cuit) || digitos(x.beneficiario_cuit) === r.benef_cuit);
-      const libre = (x, i) => !usados.has(i);
-      let a = aut.find((x, i) => libre(x, i) && igual(x) && x.nro === r.nro) || aut.find((x, i) => libre(x, i) && igual(x))
-        || aut.find((x, i) => libre(x, i) && Math.abs(Number(x.importe) - r.importe) < 0.005 && x.fecha_pago === r.fecha_pago);
-      let ret = 0;
-      if (!a) { // con retenciones: el autorizado más cercano por encima, mismo beneficiario (CUIT) y fecha
-        const cands = aut.filter((x, i) => libre(x, i) && x.fecha_pago === r.fecha_pago && digitos(x.beneficiario_cuit) && digitos(x.beneficiario_cuit) === r.benef_cuit
-          && Number(x.importe) > r.importe && r.importe >= Number(x.importe) * (1 - RET_MAX)).sort((x, y) => Number(x.importe) - Number(y.importe));
-        if (cands.length) { a = cands[0]; ret = Math.round((Number(a.importe) - r.importe) * 100) / 100;
-          avisos.push(`cheque ${r.nro}: ${M(r.importe)} contra ${M(a.importe)} autorizado → retenciones ${M(ret)} (${(ret / Number(a.importe) * 100).toFixed(1)}%)`); }
-      }
-      if (!a) { probs.push(`cheque ${r.nro} por ${M(r.importe)} al ${dd(r.fecha_pago)} a ${r.benef}: no está autorizado`); continue; }
-      usados.add(aut.indexOf(a)); if (ret) r.ret = ret;
-      if (digitos(a.beneficiario_cuit) && r.benef_cuit !== digitos(a.beneficiario_cuit)) probs.push(`cheque ${r.nro}: beneficiario ${r.benef} (${r.benef_cuit}), autorizado ${a.beneficiario_cuit}`);
+    const probs = [], avisos = [], usados = new Set(), hechos = new Set();
+    const libre = (i) => !usados.has(i);
+    const cuitA = (x) => digitos(x.beneficiario_cuit);
+    const tomar = (r, a, ret) => {
+      usados.add(aut.indexOf(a)); hechos.add(r); if (ret) r.ret = ret;
+      if (cuitA(a) && r.benef_cuit !== cuitA(a)) probs.push(`cheque ${r.nro}: beneficiario ${r.benef} (${r.benef_cuit}), autorizado ${a.beneficiario_cuit}`);
       if (a.nro && a.nro !== r.nro) avisos.push(`cheque ${r.nro}: en la OP figura con el nro ${a.nro} (no importa)`);
+    };
+    // 1) coincidencia exacta, un cheque contra un renglón autorizado (el número de cheque es indistinto)
+    for (const r of filas) {
+      const igual = (x) => Math.abs(Number(x.importe) - r.importe) < 0.005 && x.fecha_pago === r.fecha_pago && (!cuitA(x) || cuitA(x) === r.benef_cuit);
+      const a = aut.find((x, i) => libre(i) && igual(x) && x.nro === r.nro) || aut.find((x, i) => libre(i) && igual(x))
+        || aut.find((x, i) => libre(i) && Math.abs(Number(x.importe) - r.importe) < 0.005 && x.fecha_pago === r.fecha_pago);
+      if (a) tomar(r, a, 0);
     }
+    // 2) varios cheques (por factura) al mismo CUIT y fecha que suman un renglón autorizado (exacto o con retenciones)
+    const grupos = {};
+    for (const r of filas) if (!hechos.has(r) && r.benef_cuit) (grupos[r.benef_cuit + '|' + r.fecha_pago] = grupos[r.benef_cuit + '|' + r.fecha_pago] || []).push(r);
+    for (const rs of Object.values(grupos)) {
+      if (rs.length < 2) continue;
+      const tot = Math.round(rs.reduce((t, r) => t + r.importe, 0) * 100) / 100;
+      const a = aut.find((x, i) => libre(i) && cuitA(x) === rs[0].benef_cuit && x.fecha_pago === rs[0].fecha_pago && Number(x.importe) + 0.005 >= tot && tot >= Number(x.importe) * (1 - RET_MAX));
+      if (!a) continue;
+      const ret = Math.round((Number(a.importe) - tot) * 100) / 100;
+      rs.forEach((r) => { hechos.add(r); r.grupo = rs.length; });
+      usados.add(aut.indexOf(a));
+      if (ret > 0.004) rs[0].ret = ret;
+      avisos.push(`${rs.length} cheques a ${rs[0].benef} (${rs.map((r) => r.nro).join(', ')}) suman ${M(tot)} contra ${M(a.importe)} autorizado${ret > 0.004 ? ` → retenciones ${M(ret)} (${(ret / Number(a.importe) * 100).toFixed(1)}%)` : ''}`);
+    }
+    // 3) un cheque con retenciones: el autorizado más cercano por encima, mismo beneficiario (CUIT) y fecha
+    for (const r of filas) {
+      if (hechos.has(r)) continue;
+      const cands = aut.filter((x, i) => libre(i) && x.fecha_pago === r.fecha_pago && cuitA(x) && cuitA(x) === r.benef_cuit
+        && Number(x.importe) > r.importe && r.importe >= Number(x.importe) * (1 - RET_MAX)).sort((x, y) => Number(x.importe) - Number(y.importe));
+      if (!cands.length) continue;
+      const a = cands[0], ret = Math.round((Number(a.importe) - r.importe) * 100) / 100;
+      avisos.push(`cheque ${r.nro}: ${M(r.importe)} contra ${M(a.importe)} autorizado → retenciones ${M(ret)} (${(ret / Number(a.importe) * 100).toFixed(1)}%)`);
+      tomar(r, a, ret);
+    }
+    for (const r of filas) if (!hechos.has(r)) probs.push(`cheque ${r.nro} por ${M(r.importe)} al ${dd(r.fecha_pago)} a ${r.benef}: no está autorizado`);
     return { probs, avisos, usados };
   }
   function cruzar() {
@@ -293,7 +316,7 @@
       ${aFirmar.map((c) => { const a0 = c.aut[0] || {};
         return `<tr><td><b>${esc(c.s)}</b></td><td>${c.filas.map((r) => `${esc(r.nro)} · ${M(r.importe)}<small class="d">pago ${dd(r.fecha_pago)} · ${esc(r.benef)}</small>`).join('')}</td><td class="num">${M(totF(c))}</td>
           <td><span class="${c.aut.length ? 'ok' : 'mal'}">${c.aut.length ? '✓' : '✗'} Autorizado</span><small class="d">${c.aut.length ? 'por ' + esc(quien(a0.cargado_por)) + ' ' + esc(hora(a0.creado)) : 'sin OP'}</small>
-            <span class="${c.ok ? 'ok' : 'mal'}">${c.ok ? '✓' : '✗'} Coincide con la OP</span><small class="d">importe, fecha de pago y beneficiario</small>${c.avisos.filter((x) => /retenciones/.test(x)).map((x) => `<small class="d" style="color:var(--amb)">${esc(x)}</small>`).join('')}
+            <span class="${c.ok ? 'ok' : 'mal'}">${c.ok ? '✓' : '✗'} Coincide con la OP</span><small class="d">importe, fecha de pago y beneficiario</small>${c.avisos.filter((x) => /retenciones|suman/.test(x)).map((x) => `<small class="d" style="color:var(--amb)">${esc(x)}</small>`).join('')}
             <span class="ok">✓ El banco importó lo mismo</span><small class="d">controlado por el robot antes de enviar a la firma ${esc(hora(c.arch.actualizado))}</small></td></tr>`; }).join('')}
       </tbody></table></div></details>
       <div class="eq-ops"><button class="btn sec" data-eq="estado">Ver si ya se firmó</button></div>
@@ -309,7 +332,7 @@
       <div class="eq-wrap"><table class="eq-t"><thead><tr><th>Soc.</th><th>Autorizado (OP)</th><th>Archivo ECHEQ</th><th>Control</th><th>Banco</th></tr></thead><tbody>
       ${cr.pend.map((c) => `<tr><td><b>${esc(c.s)}</b></td><td>${celdaAut(c)}</td><td>${celdaArch(c)}</td><td>${celdaCtl(c)}</td><td>${celdaBco(c)}</td></tr>`).join('') || '<tr><td colspan="5">No hay nada pendiente para este día.</td></tr>'}
       </tbody></table></div>
-      <div class="mn-src">Solo se puede mandar a Credicoop lo que coincide en todo (importe, fecha de pago y beneficiario; el número de cheque no importa) con la OP autorizada. Si el cheque es menor que lo autorizado por retenciones (hasta 15%, mismo beneficiario por CUIT y misma fecha), se acepta y se muestra la diferencia. Lo que ya se mandó sale de esta lista.${esAdmin ? ' Podés subir varias OP en el mismo día (una por proveedor).' : ' La OP solo la pueden subir Carla y Valeria.'}</div>
+      <div class="mn-src">Solo se puede mandar a Credicoop lo que coincide en todo (importe, fecha de pago y beneficiario; el número de cheque no importa) con la OP autorizada. Si el cheque es menor que lo autorizado por retenciones (hasta 15%, mismo beneficiario por CUIT y misma fecha), se acepta y se muestra la diferencia. Si se paga por factura, varios cheques al mismo proveedor y fecha que suman lo autorizado también se aceptan. Lo que ya se mandó sale de esta lista.${esAdmin ? ' Podés subir varias OP en el mismo día (una por proveedor).' : ' La OP solo la pueden subir Carla y Valeria.'}</div>
       <input type="file" id="eqOP" accept=".xlsx,.xls" hidden><input type="file" id="eqArch" accept=".xls,.xlsx" multiple hidden></div>
       ${otros.length ? `<details class="mn-g" ${otros.some((c) => ['error', 'revisar', 'enviar', 'cargando', 'retenido'].includes(c.arch.estado)) ? 'open' : ''}><summary><span>Ya mandados a Credicoop <small>(${otros.length})</small></span><b class="num">${M(otros.reduce((s, c) => s + totF(c), 0))}</b></summary>
         ${otros.some((c) => c.arch.estado === 'retenido') ? '<div class="eq-ops"><button class="btn sec" data-eq="estado">Volver a consultar las retenidas en Credicoop</button><small class="d">si ya se liberaron, pasan a ✓ Firmado</small></div>' : ''}
