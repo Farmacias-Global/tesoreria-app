@@ -519,12 +519,18 @@
     const umbral = colchon * 1e6, ws = semanasDe(c), malas = ws.filter((w) => w.min < umbral);
     const peor = ws.reduce((m, w) => (w.min < m.min ? w : m), ws[0] || { min: c.ini, fmin: hoy() });
     const primera = malas[0];
-    let html = `<div class="mn-card"><div class="mn-l">Próximas 26 semanas · millones $ · arranca con ${vista.arranque === 'disp' ? 'el disponible (con acuerdos)' : 'el saldo de los bancos'}</div>
+    // acuerdos = disponible − saldo. Con el saldo como arranque, se muestra cuántas semanas cubrirían los acuerdos.
+    const tt = T.totales(), acu = Math.max(0, tt.disp - tt.saldo);
+    const cubren = vista.arranque === 'saldo' && acu ? malas.filter((w) => w.min + acu >= umbral).length : 0;
+    let html = `<div class="fl-ops"><span>Arranca con</span><button class="chip2" data-fl="arr:saldo" aria-pressed="${vista.arranque === 'saldo'}">Saldo bancos</button><button class="chip2" data-fl="arr:disp" aria-pressed="${vista.arranque === 'disp'}">Disponible (con acuerdos)</button></div>
+      <div class="mn-card"><div class="mn-l">Próximas 26 semanas · millones $ · arranca con ${vista.arranque === 'disp' ? 'el disponible (saldo + acuerdos)' : 'el saldo de los bancos'}</div>
       <div class="mn-grid g3">
         <div><small>Saldo mínimo</small><b class="num ${peor.min < 0 ? 'neg' : 'pos'}">${M(peor.min)}</b><small>el ${dd(peor.fmin)}</small></div>
         <div><small>Semanas a cubrir</small><b class="num ${malas.length ? 'neg' : 'pos'}">${malas.length}</b><small>${primera ? 'la primera: ' + dd(primera.d1) : 'ninguna'}</small></div>
         <div><small>Fondos a conseguir (pico)</small><b class="num ${malas.length ? 'neg' : 'pos'}">${malas.length ? M(Math.max(...malas.map((w) => umbral - w.min))) : '0'}</b><small>para no bajar de ${M(umbral)}</small></div>
       </div>
+      ${vista.arranque === 'saldo' && acu ? `<div class="mn-ap"><span>Acuerdos disponibles hoy: ${M(acu)} M</span><span>${malas.length ? (cubren === malas.length ? 'cubren todas las semanas en rojo' : `cubren ${cubren} de ${malas.length} semanas en rojo`) : 'no hacen falta'}</span></div>` : ''}
+      ${vista.arranque === 'disp' ? '<div class="mn-ap"><span>Ojo: con el disponible, lo que se cubre usando acuerdos no aparece en rojo.</span></div>' : ''}
       ${graficoSem(ws, umbral)}
       <div class="fl-ops"><label>Saldo mínimo que quiero tener (millones) <input type="number" class="fl-q" style="width:110px" data-flcol="1" value="${colchon}" step="50"></label>
         <span class="mn-src">Las semanas en rojo bajan de ese mínimo. Se recalcula con las fechas movidas y lo marcado como pagado.</span></div></div>`;
