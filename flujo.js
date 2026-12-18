@@ -144,6 +144,28 @@
     }
     it._b = b; return b;
   }
+  // 18/12 Carla: cheques de financiación ya debitados → quedan guardados con el banco donde se vendieron
+  // (para volver a venderlos ahí), aunque el Cash nuevo ya no los traiga. Se muestran los de esta semana y la anterior.
+  async function debitados() {
+    const pg = (F.pagados || []).filter((it) => it.col === 'F' && String(it.nro || '').replace(/\D/g, ''));
+    const filas = pg.map((it) => { const b = bancoDe(it); return { cheque: String(it.nro).replace(/\D/g, '').replace(/^0+/, ''), proveedor: it.proveedor, rubro: it.rubro, soc: it.soc, monto: it.monto, vence: it.vence || it.fecha,
+      debito_fecha: it.pago.fecha, debito_banco: it.pago.banco, debito_soc: it.pago.sociedad, ...(b ? { banco_venta: b.banco } : {}) }; });
+    const conB = filas.filter((x) => x.banco_venta), sinB = filas.filter((x) => !x.banco_venta);
+    try {
+      if (conB.length) await sb.from('cheques_debitados').upsert(conB);
+      if (sinB.length) await sb.from('cheques_debitados').upsert(sinB, { ignoreDuplicates: true });
+      F.debitados = await todo('cheques_debitados', (q) => q.select('*').gte('debito_fecha', sumar(lunes(hoy()), -7)).order('debito_fecha', { ascending: false }));
+    } catch (e) { F.debitados = []; }
+  }
+  function bloqueDebitados() {
+    const xs = (F.debitados || []).map((d) => ({ ...d, banco_venta: d.banco_venta || (F.venta && F.venta.porCheque[d.cheque]) || null }));
+    if (!xs.length) return '';
+    const g = {}; for (const d of xs) (g[d.banco_venta || 'Sin dato'] = g[d.banco_venta || 'Sin dato'] || []).push(d);
+    const tot = xs.reduce((t, d) => t + Number(d.monto), 0), id = 'fin:deb';
+    return `<details class="mn-g" data-g="${id}" ${abiertosMn.has(id) ? 'open' : 'open'}><summary><span>Debitados esta semana y la anterior · por banco donde se vendieron <small>(${xs.length} cheques, para volver a venderlos)</small></span><b class="num neg">${millones(tot)}</b></summary>
+      <div class="mn-its">${Object.entries(g).sort((a, b) => a[1].reduce((t, d) => t + Number(d.monto), 0) - b[1].reduce((t, d) => t + Number(d.monto), 0)).map(([b, ds]) => `<div class="deb-b"><b>${esc(b)}</b> <span class="num neg">${millones(ds.reduce((t, d) => t + Number(d.monto), 0))}</span>
+        ${ds.map((d) => `<div class="fl-it"><div class="fl-itx"><b>${esc(d.proveedor || '')}</b><small>cheque ${esc(d.cheque)}${d.soc ? ' · ' + esc(d.soc) : ''} · debitado ${dd(d.debito_fecha)} en ${esc(d.debito_banco || '')} ${esc(d.debito_soc || '')}</small></div><span class="num neg">${$$(Number(d.monto), 0)}</span></div>`).join('')}</div>`).join('')}</div></details>`;
+  }
   const BANCOS_VENTA = ['Nación', 'Galicia', 'Credicoop', 'Macro', 'BPN', 'Hipotecario', 'Supervielle', 'BBVA', 'Santander', 'Chubut', 'Comafi'];
   // 18/12 Carla: elegir a mano el banco de un cheque de financiación (queda registrado para todos y manda sobre la planilla)
   async function elegirBanco(clave, banco) {
@@ -645,7 +667,7 @@
     for (const { it, f } of xs) { const b = (bancoDe(it) || {}).banco || 'Sin dato', k = per(f); tot[b] = (tot[b] || 0) + it.monto; ((grid[k] = grid[k] || {})[b] = (grid[k][b] || 0) + it.monto); }
     const bs = Object.keys(tot).sort((a, b) => (a === 'Sin dato') - (b === 'Sin dato') || tot[a] - tot[b]);
     const cols = `grid-template-columns:1.1fr repeat(${bs.length + 1},1fr)`;
-    let html = `<div class="fl-ops"><button class="chip2" data-fl="modo:dias" aria-pressed="${vista.modo === 'dias'}">Por día</button><button class="chip2" data-fl="modo:semanas" aria-pressed="${vista.modo === 'semanas'}">Por semana</button><button class="chip2" data-fl="modo:meses" aria-pressed="${vista.modo === 'meses'}">Por mes</button></div>
+    let html = bloqueDebitados() + `<div class="fl-ops"><button class="chip2" data-fl="modo:dias" aria-pressed="${vista.modo === 'dias'}">Por día</button><button class="chip2" data-fl="modo:semanas" aria-pressed="${vista.modo === 'semanas'}">Por semana</button><button class="chip2" data-fl="modo:meses" aria-pressed="${vista.modo === 'meses'}">Por mes</button></div>
       <div class="fl-meta">Cheques de financiación pendientes que vencen en los próximos 180 días, según el banco donde se vendieron.${tot['Sin dato'] ? ' "Sin dato": el cheque no figura en la planilla de venta.' : ''}</div>
       <div class="fl-bt"><div class="fl-bh" style="${cols}"><span>${vista.modo === 'dias' ? 'Día' : vista.modo === 'meses' ? 'Mes' : 'Semana'}</span>${bs.map((b) => `<span>${esc(b)}</span>`).join('')}<span>Total</span></div>`;
     for (const k of Object.keys(grid).sort()) {
@@ -663,7 +685,7 @@
     const venc = xs.filter((x) => fechaDe(x) < h);
       const pg = F.pagados || [];
     let html = (pg.length ? `<details class="fl-pg"><summary><b>${pg.length} cheque${pg.length > 1 ? 's' : ''} del Cash ya debitado${pg.length > 1 ? 's' : ''} en el banco (${millones(pg.reduce((t, x) => t + x.monto, 0))}).</b> Pasan a PAGO solos y no se cuentan en el flujo.</summary>
-      ${pg.map((it) => `<div class="fl-it"><div class="fl-itx"><b>${esc(it.proveedor)}</b><small>${esc(it.rubro)} · ${esc(it.nro)} · Cash ${dd(it.fecha)} → <span class="fl-bco">debitado ${dd(it.pago.fecha)} en ${esc(it.pago.banco)} ${esc(it.pago.sociedad || '')}</span></small></div><span class="num neg">${$$(it.monto, 0)}</span></div>`).join('')}</details>` : '')
+      ${pg.map((it) => `<div class="fl-it"><div class="fl-itx"><b>${esc(it.proveedor)}</b><small>${esc(it.rubro)} · ${esc(it.nro)} · Cash ${dd(it.fecha)} → <span class="fl-bco">debitado ${dd(it.pago.fecha)} en ${esc(it.pago.banco)} ${esc(it.pago.sociedad || '')}</span>${it.col === 'F' && bancoDe(it) ? ` · <b>vendido en ${esc(bancoDe(it).banco)}</b>` : ''}</small></div><span class="num neg">${$$(it.monto, 0)}</span></div>`).join('')}</details>` : '')
       + ((F.ignorados || []).length ? `<details class="fl-pg"><summary><b>${F.ignorados.length} compromiso${F.ignorados.length > 1 ? 's' : ''} ignorado${F.ignorados.length > 1 ? 's' : ''} o ya pagado${F.ignorados.length > 1 ? 's' : ''} (${millones(F.ignorados.reduce((t, x) => t + x.monto, 0))}).</b> No se cuentan en el flujo, aunque vuelvan a venir en el Cash.</summary>
       ${F.ignorados.map((it) => `<div class="fl-it"><div class="fl-itx"><b>${esc(it.proveedor)}</b><small>${esc(COLS[it.col].n)} · ${esc(it.rubro)}${it.nro ? ' · ' + esc(it.nro) : ''}${it.soc ? ' · ' + esc(it.soc) : ''} · Cash ${dd(it.fecha)} · ${it.ign.nota === 'pagado' ? 'marcado pagado' : 'ignorado'} por ${esc(String(it.ign.usuario || '').split('@')[0])}</small></div><span class="num neg">${$$(it.monto, 0)}</span><button class="lnk" data-fl="reinc:${esc(it.clave)}">Volver a incluir</button></div>`).join('')}</details>` : '')
       + `<div class="fl-ops"><input class="fl-q" data-flq="1" placeholder="Buscar proveedor, rubro, número…" value="${esc(vista.filtro)}">
@@ -888,7 +910,7 @@
     $('hoja').classList.add('on');
     if (!F) {
       $('hMovs').innerHTML = '<div class="vacio">Cargando…</div>';
-      try { F = await cargarDatos(); } catch (e) { $('hMovs').innerHTML = `<div class="vacio">No se pudo leer el flujo (${esc(e.message || e)}).</div>`; return; }
+      try { F = await cargarDatos(); await debitados(); } catch (e) { $('hMovs').innerHTML = `<div class="vacio">No se pudo leer el flujo (${esc(e.message || e)}).</div>`; return; }
     }
     if (!F.carga) { $('hMovs').innerHTML = '<div class="vacio">Todavía no se subió ningún Cash.<br><br><button class="btn pri" data-fl="subir">Subir Cash_Completo</button></div>'; return; }
     pintar();
