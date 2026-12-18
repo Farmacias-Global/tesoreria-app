@@ -146,17 +146,6 @@
   }
   // 18/12 Carla: cheques de financiación ya debitados → quedan guardados con el banco donde se vendieron
   // (para volver a venderlos ahí), aunque el Cash nuevo ya no los traiga. Se muestran los de esta semana y la anterior.
-  async function debitados() {
-    const pg = (F.pagados || []).filter((it) => it.col === 'F' && String(it.nro || '').replace(/\D/g, ''));
-    const filas = pg.map((it) => { const b = bancoDe(it); return { cheque: String(it.nro).replace(/\D/g, '').replace(/^0+/, ''), proveedor: it.proveedor, rubro: it.rubro, soc: it.soc, monto: it.monto, vence: it.vence || it.fecha,
-      debito_fecha: it.pago.fecha, debito_banco: it.pago.banco, debito_soc: it.pago.sociedad, ...(b ? { banco_venta: b.banco } : {}) }; });
-    const conB = filas.filter((x) => x.banco_venta), sinB = filas.filter((x) => !x.banco_venta);
-    try {
-      if (conB.length) await sb.from('cheques_debitados').upsert(conB);
-      if (sinB.length) await sb.from('cheques_debitados').upsert(sinB, { ignoreDuplicates: true });
-      F.debitados = await todo('cheques_debitados', (q) => q.select('*').gte('debito_fecha', sumar(lunes(hoy()), -7)).order('debito_fecha', { ascending: false }));
-    } catch (e) { F.debitados = []; }
-  }
   // 18/12 Carla: vencimientos de financiación de la semana por banco donde se vendieron (fuente: NO TILDADOS),
   // con lo ya debitado y lo pendiente — para saber cuánto volver a vender en cada banco. Queda aunque ya se hayan pagado.
   const FS = { sem: 0, datos: {}, cargando: {} };
@@ -178,15 +167,6 @@
           <div class="mn-its">${ds.sort((a, b) => a.pago.localeCompare(b.pago) || b.monto - a.monto).map((x) => `<div class="fl-it"><div class="fl-itx"><b>${esc(x.proveedor || '')}</b><small>cheque ${esc(x.cheque)} · emite ${esc(x.soc || '')} · vence ${nomDia(x.pago)} ${dd(x.pago)} · ${x.debito_fecha ? `<span class="pos">debitado ${dd(x.debito_fecha)} en ${esc(x.debito_cta)}</span>` : '<span class="esp">sin débito todavía</span>'}</small></div><span class="num neg">${$$(-Number(x.monto), 0)}</span></div>`).join('')}</div></details>`; }).join('')}</div>
       <div class="mn-src">Fuente: NO TILDADOS (tipo FINANCIACIÓN) + banco de la planilla de venta o de lo registrado en la app. "Debitado" se busca en los movimientos de la sociedad que emite.</div></div>`;
     return html;
-  }
-  function bloqueDebitados() {
-    const xs = (F.debitados || []).map((d) => ({ ...d, banco_venta: d.banco_venta || (F.venta && F.venta.porCheque[d.cheque]) || null }));
-    if (!xs.length) return '';
-    const g = {}; for (const d of xs) (g[d.banco_venta || 'Sin dato'] = g[d.banco_venta || 'Sin dato'] || []).push(d);
-    const tot = xs.reduce((t, d) => t + Number(d.monto), 0), id = 'fin:deb';
-    return `<details class="mn-g" data-g="${id}" ${abiertosMn.has(id) ? 'open' : 'open'}><summary><span>Debitados esta semana y la anterior · por banco donde se vendieron <small>(${xs.length} cheques, para volver a venderlos)</small></span><b class="num neg">${millones(tot)}</b></summary>
-      <div class="mn-its">${Object.entries(g).sort((a, b) => a[1].reduce((t, d) => t + Number(d.monto), 0) - b[1].reduce((t, d) => t + Number(d.monto), 0)).map(([b, ds]) => `<div class="deb-b"><b>${esc(b)}</b> <span class="num neg">${millones(ds.reduce((t, d) => t + Number(d.monto), 0))}</span>
-        ${ds.map((d) => `<div class="fl-it"><div class="fl-itx"><b>${esc(d.proveedor || '')}</b><small>cheque ${esc(d.cheque)}${d.soc ? ' · ' + esc(d.soc) : ''} · debitado ${dd(d.debito_fecha)} en ${esc(d.debito_banco || '')} ${esc(d.debito_soc || '')}</small></div><span class="num neg">${$$(Number(d.monto), 0)}</span></div>`).join('')}</div>`).join('')}</div></details>`;
   }
   const BANCOS_VENTA = ['Nación', 'Galicia', 'Credicoop', 'Macro', 'BPN', 'Hipotecario', 'Supervielle', 'BBVA', 'Santander', 'Chubut', 'Comafi'];
   // 18/12 Carla: elegir a mano el banco de un cheque de financiación (queda registrado para todos y manda sobre la planilla)
@@ -960,7 +940,7 @@
     $('hoja').classList.add('on');
     if (!F) {
       $('hMovs').innerHTML = '<div class="vacio">Cargando…</div>';
-      try { F = await cargarDatos(); await debitados(); } catch (e) { $('hMovs').innerHTML = `<div class="vacio">No se pudo leer el flujo (${esc(e.message || e)}).</div>`; return; }
+      try { F = await cargarDatos(); } catch (e) { $('hMovs').innerHTML = `<div class="vacio">No se pudo leer el flujo (${esc(e.message || e)}).</div>`; return; }
     }
     if (!F.carga) { $('hMovs').innerHTML = '<div class="vacio">Todavía no se subió ningún Cash.<br><br><button class="btn pri" data-fl="subir">Subir Cash_Completo</button></div>'; return; }
     pintar();
