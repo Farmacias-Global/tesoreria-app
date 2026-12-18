@@ -277,6 +277,7 @@
       <div class="mn-src">Solo se puede mandar a Credicoop lo que coincide en todo (importe, fecha de pago y beneficiario; el número de cheque no importa) con la OP autorizada. Si el cheque es menor que lo autorizado por retenciones (hasta 15%, mismo beneficiario por CUIT y misma fecha), se acepta y se muestra la diferencia. Lo que ya se mandó sale de esta lista.${esAdmin ? ' Podés subir varias OP en el mismo día (una por proveedor).' : ' La OP solo la pueden subir Carla y Valeria.'}</div>
       <input type="file" id="eqOP" accept=".xlsx,.xls" hidden><input type="file" id="eqArch" accept=".xls,.xlsx" multiple hidden></div>
       ${otros.length ? `<details class="mn-g" ${otros.some((c) => ['error', 'revisar', 'enviar', 'cargando', 'retenido'].includes(c.arch.estado)) ? 'open' : ''}><summary><span>Ya mandados a Credicoop <small>(${otros.length})</small></span><b class="num">${M(otros.reduce((s, c) => s + totF(c), 0))}</b></summary>
+        ${otros.some((c) => c.arch.estado === 'retenido') ? '<div class="eq-ops"><button class="btn sec" data-eq="estado">Volver a consultar las retenidas en Credicoop</button><small class="d">si ya se liberaron, pasan a ✓ Firmado</small></div>' : ''}
         <div class="eq-wrap"><table class="eq-t"><tbody>${otros.map((c) => `<tr><td><b>${esc(c.s)}</b></td><td>${celdaArch(c)}</td><td>${celdaCtl(c)}</td><td>${celdaBco(c)}</td></tr>`).join('')}</tbody></table></div></details>` : ''}`;
   }
 
