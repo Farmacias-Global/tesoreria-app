@@ -86,10 +86,45 @@
     return out;
   }
 
+  // 18/12 Carla: pagos a proveedores de UNA sociedad (ej. pagos_FARMAQUEN_18122026.xlsx): una fila por factura/NC con
+  // N° Factura | Proveedor | CUIT | Tipo | Estado | Monto | Fecha pago. La sociedad sale del nombre del archivo.
+  // Se autoriza UN cheque por proveedor (CUIT) y fecha de pago: suma de sus facturas menos las notas de crédito.
+  function opProveedores(f, wb) {
+    for (const n of wb.SheetNames) {
+      const filas = XLSX.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: null });
+      const h = filas.slice(0, 15).findIndex((r) => { const c = r.map((x) => String(x || '').trim().toUpperCase()); return c.includes('PROVEEDOR') && c.includes('CUIT') && c.some((x) => /^MONTO|^IMPORTE/.test(x)) && c.some((x) => /FECHA/.test(x)) && !c.includes('SOCIEDAD'); });
+      if (h < 0) continue;
+      const cab = filas[h].map((c) => String(c || '').trim().toUpperCase()), col = (re) => cab.findIndex((c) => re.test(c));
+      const iP = col(/^PROVEEDOR/), iC = col(/^CUIT/), iI = col(/^MONTO|^IMPORTE/), iF = col(/FECHA.*PAGO|^FECHA/), iN = col(/FACTURA|^N°|^NRO/);
+      const nom = ' ' + normal(f.name.replace(/\.[^.]+$/, '').replace(/[_\-]/g, ' ')) + ' ', cands = [];
+      for (const [k, sc] of Object.entries(ALIAS_ARCH)) { const i = nom.lastIndexOf(' ' + k + ' '); if (i >= 0) cands.push([i, sc]); }
+      let soc = cands.length ? cands.sort((x, y) => y[0] - x[0])[0][1] : null;
+      if (!soc) { const r = prompt('¿De qué sociedad son estos pagos? (sigla, ej. FQ)', ''); if (r === null) return []; soc = r.trim().toUpperCase(); }
+      if (!CUIT_SOC[soc]) throw new Error(`no conozco la sociedad "${soc}" (el nombre del archivo tiene que decirla, ej. pagos_FARMAQUEN_18122026)`);
+      const g = {}, malos = [];
+      for (const r of filas.slice(h + 1)) {
+        const imp = num(r[iI]); if (!imp && !r[iP]) continue;
+        const ben = digitos(r[iC]), fp = fechaDe(r[iF]);
+        if (ben.length !== 11 || !fp) { malos.push(`${r[iP] || '?'} ${M(imp)}`); continue; }
+        const k = ben + '|' + fp, x = g[k] = g[k] || { prov: String(r[iP] || '').trim(), ben, fp, imp: 0, facts: [] };
+        x.imp += imp; if (iN >= 0 && r[iN]) x.facts.push(String(r[iN]).trim());
+      }
+      if (malos.length) throw new Error(`falta el CUIT o la fecha de pago en ${malos.length} renglón(es): ${malos.slice(0, 4).join(', ')}`);
+      const out = Object.values(g).filter((x) => x.imp > 0.009).map((x) => ({ fecha_op: fecha, op: f.name, soc, sociedad: NOM_SOC[soc] || soc, cuit: CUIT_SOC[soc],
+        importe: Math.round(x.imp * 100) / 100, fecha_pago: x.fp, nro: null, beneficiario_cuit: x.ben }));
+      const cero = Object.values(g).filter((x) => x.imp <= 0.009);
+      if (cero.length) T.aviso(`${cero.length} proveedor(es) quedan en cero o a favor (notas de crédito mayores que las facturas) y no se autorizan: ${cero.map((x) => x.prov).join(', ')}`, true);
+      return out;
+    }
+    return null;
+  }
+
   async function subirOP(f) {
     const { wb } = await leerLibro(f);
     const vc = opVentaCheques(f, wb);
     if (vc) return guardarOP(vc[0].op, vc);
+    const pv = opProveedores(f, wb);
+    if (pv) { if (!pv.length) return; return guardarOP(f.name, pv); }
     const ws = wb.Sheets[wb.SheetNames[0]], filas = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null });
     const h = filas.findIndex((r) => r.some((c) => /^sociedad$/i.test(String(c || '').trim())));
     if (h < 0) throw new Error('No encuentro la columna "Sociedad" en la OP');
