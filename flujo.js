@@ -1009,5 +1009,32 @@
   });
   T.flujoCerrado = () => { $('hoja').querySelector('.panel').classList.remove('ancho'); };
   T.alTerminar = (bs) => { if (bs.includes('arca') || bs.includes('arca_mf') || bs.includes('credicoop') || bs.includes('macro')) { F = null; refrescar(); } };
+  // 18/12: lo que ve la IA del Cash, impuestos y financiación (resumido, en millones donde conviene)
+  T.flujoIA = async () => {
+    if (!F) { cargando = cargando || cargarDatos(); F = F || await cargando; }
+    const out = {};
+    if (F.carga) {
+      const prev = vista.arranque; vista.arranque = 'disp'; const c = calcular(); vista.arranque = prev;
+      const r1 = (v) => Math.round(v / 1e5) / 10;
+      out.cash = { archivo: F.carga.archivo, subido: F.carga.subido_en, nota: 'montos en millones; saldo = disponible (saldo bancos + acuerdos) proyectado al cierre del día',
+        dias: c.filas.slice(0, 30).map((r) => ({ fecha: r.fecha, ingresos: r1(r.ing), financiacion: r1(r.financ), egresos: r1(r.neto - r.ing - r.financ), neto: r1(r.neto), saldo: r1(r.saldo) })),
+        semanas: semanasDe(c).map((w) => ({ desde: w.d1, hasta: w.d2, entradas: r1(w.ent), salidas: r1(w.sal), disponible_min: r1(w.min), dia_min: w.fmin, disponible_cierre: r1(w.fin), no_alcanza_con_descubierto: w.sinDesc })),
+        compromisos_proximos_15_dias: F.items.filter((it) => { const f = fechaEf(it); return f <= sumar(hoy(), 15) && COLS[it.col].saldo; }).sort((a, b) => a.monto - b.monto).slice(0, 60)
+          .map((it) => ({ fecha: fechaEf(it), tipo: COLS[it.col].n, rubro: it.rubro, proveedor: it.proveedor, nro: it.nro || null, soc: it.soc || null, monto: Math.round(it.monto) })),
+        ignorados_o_pagados: (F.ignorados || []).length, meta_baja_descubierto_mensual_M: baja, colchon_M: colchon };
+    }
+    const A = F.arca;
+    if (A) {
+      const h = hoy(), venc = (r) => !r.vto || r.vto < h;
+      const agr = (xs) => { const g = {}; for (const r of xs) { const k = catImp(r) + ' · ' + r.soc; g[k] = (g[k] || 0) + r.deuda; } return Object.entries(g).map(([k, v]) => ({ grupo: k, monto: Math.round(v) })).sort((a, b) => b.monto - a.monto); };
+      out.impuestos = { vencidos: agr(A.rows.filter(venc)), por_vencer: agr(A.rows.filter((r) => !venc(r))),
+        cuotas_planes_sin_pago: (A.cuotas || []).filter((x) => (x.vence2 || x.vence) < h && !cuotaPaga(x)).map((x) => ({ soc: x.soc, plan: x.plan, cuota: x.cuota, vence: x.vence, monto: Math.round(x.deuda), estado: x.estado || null })),
+        cuotas_proximos_30_dias: (A.cuotas || []).filter((x) => x.vence >= h && x.vence <= sumar(h, 30) && !cuotaPaga(x)).map((x) => ({ soc: x.soc, plan: x.plan, cuota: x.cuota, vence: x.vence, monto: Math.round(x.deuda) })) };
+    }
+    try { const d1 = lunes(hoy()); const { data } = await sb.rpc('financ_semana', { desde: sumar(d1, -7), hasta: sumar(d1, 13) });
+      out.financiacion_cheques = { nota: 'cheques de financiación (NO TILDADOS) que vencen la semana anterior, esta y la próxima; banco_venta = banco donde se vendió', cheques: (data || []).map((x) => ({ cheque: x.cheque, emite: x.soc, a: x.proveedor, monto: Math.round(Number(x.monto)), vence: x.pago, banco_venta: x.banco_venta, debitado: x.debito_fecha })) };
+    } catch (e) {}
+    return out;
+  };
   T.abrirFlujo = abrir; T.pintarManana = pintarManana; T.pintarImpuestos = pintarImpuestos;
 })();

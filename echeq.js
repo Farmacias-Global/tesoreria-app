@@ -417,6 +417,13 @@
     const b = document.querySelector('[data-vista=echeq]'); if (b) b.textContent = r.count ? `ECHEQ · ${r.count} a firmar` : 'ECHEQ';
   }
   marca().catch(() => {}); setInterval(() => marca().catch(() => {}), 120000);
+  // 18/12: lo que ve la IA de ECHEQ (archivos del día elegido y su estado en Credicoop)
+  T.echeqIA = async () => {
+    try { await cargar(); } catch (e) {}
+    return { fecha_op: fecha, archivos: (datos.arch || []).map((a) => ({ soc: a.soc, archivo: a.archivo, estado: a.estado, detalle: a.detalle || null, cheques: (a.filas || []).length,
+      total: Math.round((a.filas || []).reduce((t, r) => t + Number(r.importe || 0), 0)) })),
+      autorizado_pendiente: (datos.aut || []).filter((a) => !a.arch_id).map((a) => ({ soc: a.soc, importe: Number(a.importe), fecha_pago: a.fecha_pago, beneficiario_cuit: a.beneficiario_cuit })) };
+  };
   T.pintarEcheq = async () => { await pintar(); marca().catch(() => {}); };
   const prev = T.alTerminar;
   T.alTerminar = (bs) => { if (prev) prev(bs); if (bs.includes('echeq') || bs.includes('echeq_firma')) { marca().catch(() => {}); if (!$('echeq').hidden) pintar(); } };

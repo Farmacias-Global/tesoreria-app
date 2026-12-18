@@ -292,7 +292,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 <script>
 {
 // versión: si en el servidor hay una más nueva, la app se recarga sola (el celu a veces guarda la vieja)
-const VERSION = '2026-12-18-1625';
+const VERSION = '2026-12-18-1700';
 const revisarVersion = () => fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.ok ? r.text() : '').then((v) => { v = v.trim();
   if (/access_token|error_description/.test(location.hash)) return; // volviendo del mail de confirmación: no recargar (se perdería el ingreso)
   if (v && v !== VERSION && sessionStorage.getItem('recargado') !== v) { sessionStorage.setItem('recargado', v); location.replace(location.pathname + '?v=' + v + location.hash); } }).catch(() => {});
@@ -858,6 +858,12 @@ sb.auth.onAuthStateChange((ev, ses) => { yo = (ses && ses.user && ses.user.email
 window.TES = { leidoHoy: () => datos.some((c) => c.banco === 'Credicoop' && c.actualizado && isoDia(new Date(c.actualizado)) === isoDia(new Date())), actualizar: (b) => actualizar(b), sb, $, esc, $$, millones, isoDia, aviso, comoFecha, bajarExcel, usuario: () => yo, modo: () => modo, traerMovs: (d, h, c) => traerMovs(d, h, c),
   // 18/12: acuerdos que quedan libres hoy, por banco y sociedad (disponible − saldo positivo)
   acuerdosLibres: () => [...new Set(datos.map((c) => c.banco))].flatMap((b) => dispBanco(b).filas.filter((f) => f.ac > 0).map((f) => ({ banco: NOMBRE[b] || b, soc: f.s, libre: Math.max(0, Math.min(f.ac, f.disp - Math.max(f.saldo, 0))) }))).filter((x) => x.libre > 1).sort((a, b) => b.libre - a.libre),
+  // 18/12: datos de bancos para la IA (lo mismo que se ve en Saldo y Disponible)
+  datosBancosIA: () => ({
+    cuentas: datos.map((c) => ({ banco: NOMBRE[c.banco] || c.banco, soc: c.sociedad, cuenta: c.cuenta || c.numero || null, moneda: usd(c) ? 'USD' : 'ARS', saldo: Number(c.saldo), actualizado: c.actualizado })),
+    disponible: [...new Set(datos.map((c) => c.banco))].flatMap((b) => dispBanco(b).filas.map((f) => ({ banco: NOMBRE[b] || b, soc: f.s, saldo: Math.round(f.saldo), acuerdo: Math.round(f.ac), disponible: Math.round(f.disp) }))),
+    mercado_pago: { saldo: Math.round(mpSaldo()) },
+  }),
   grupoInf: (m) => { const lab = categoria(m); if (!lab) return null; for (const [g, cats] of INFORME) if (cats.some((x) => x[0] === lab)) return [g, lab]; return null; },
   ultimaAct: () => hora(datos.map((c) => c.actualizado).filter(Boolean).sort().pop()),
   totales: () => { const pesos = datos.filter((c) => !usd(c)); const bs = [...new Set(datos.map((c) => c.banco))];
@@ -866,6 +872,7 @@ window.TES = { leidoHoy: () => datos.some((c) => c.banco === 'Credicoop' && c.ac
   const e = document.createElement('script'); e.src = 'echeq.js?v=' + VERSION; e.onload = () => { if (!$('cab').hidden && vistaAct === 'echeq') TES.pintarEcheq(); }; document.body.appendChild(e); }; document.body.appendChild(s); }
 // 16/12: cambiar claves de bancos y ARCA (solo administradores)
 { const s = document.createElement('script'); s.src = 'claves.js?v=' + VERSION; document.body.appendChild(s); }
+{ const s = document.createElement('script'); s.src = 'ia.js?v=' + VERSION; document.body.appendChild(s); }
 sesionValida().then((ses) => { const ok = !!ses; mostrar(ok); if (ok) { cargar(); vigilar(); } }).catch(() => mostrar(false));
 sb.auth.onAuthStateChange((ev, ses) => { if (ev === 'SIGNED_IN' && ses && !datos.length) { mostrar(true); cargar(); } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('cab').hidden) cargar(); });
