@@ -37,13 +37,16 @@
   const leerLibro = (f) => new Promise((ok, mal) => { const r = new FileReader(); r.onload = () => { try { ok({ wb: XLSX.read(new Uint8Array(r.result), { type: 'array', cellDates: true }), b64: aB64(new Uint8Array(r.result)) }); } catch (e) { mal(e); } }; r.onerror = mal; r.readAsArrayBuffer(f); });
 
   async function cargar() {
-    const [a, b, adm] = await Promise.all([
+    const [a, b, adm, ant] = await Promise.all([
       sb.from('echeq_aut').select('*').eq('fecha_op', fecha).order('soc'),
       sb.from('echeq_arch').select('id,fecha_op,soc,archivo,filas,estado,detalle,subido_por,creado,actualizado,autorizado').eq('fecha_op', fecha).order('creado'),
       sb.rpc('es_admin_claves'),
+      // 21/12 Carla: lo que quedó sin firmar (o retenido) de días anteriores se sigue viendo, sin cambiar la fecha
+      sb.from('echeq_arch').select('id,fecha_op,soc,archivo,filas,estado,detalle,subido_por,creado,actualizado,autorizado').in('estado', ['cargado', 'retenido'])
+        .lt('fecha_op', fecha).gte('fecha_op', T.isoDia(new Date(new Date(fecha + 'T12:00').getTime() - 30 * 864e5))).order('fecha_op'),
     ]);
     if (a.error || b.error) throw new Error((a.error || b.error).message);
-    datos = { aut: a.data || [], arch: b.data || [] }; esAdmin = !!adm.data;
+    datos = { aut: a.data || [], arch: (ant.data || []).filter((x) => x.autorizado).concat(b.data || []) }; esAdmin = !!adm.data;
   }
 
   // ---- 1) OP autorizada. 16/12: puede haber varias OP por día (Del Sud, Farmaquen...): una OP con el mismo nombre de archivo reemplaza
@@ -353,19 +356,19 @@
     // panel para quien firma (Silvestrini)
     const aFirmar = cr.env.filter((c) => c.arch.estado === 'cargado');
     const firma = aFirmar.length ? `<div class="mn-card" style="border:2px solid ${aFirmar.every((c) => c.ok) ? 'var(--pos)' : 'var(--neg)'}">
-      <div class="mn-l">Pendiente de firma en Credicoop · ${dd(fecha)}</div>
+      <div class="mn-l">Pendiente de firma en Credicoop${[...new Set(aFirmar.map((c) => c.arch.fecha_op))].length > 1 || aFirmar[0].arch.fecha_op !== fecha ? ' · incluye de días anteriores: ' + [...new Set(aFirmar.map((c) => c.arch.fecha_op))].sort().map(dd).join(', ') : ' · ' + dd(fecha)}</div>
       <div class="${aFirmar.every((c) => c.ok) ? 'ok' : 'mal'}" style="font-size:16px;margin:6px 0 2px">${aFirmar.every((c) => c.ok) ? '✓ Todo OK para firmar' : '✗ NO FIRMAR: hay diferencias'}</div>
       ${resumenFirma(aFirmar)}
       <details><summary class="mn-src" style="cursor:pointer">Ver detalle de cada cheque y controles</summary>
       <div class="eq-wrap"><table class="eq-t"><thead><tr><th>Soc.</th><th>Cheques</th><th class="num">Total</th><th>Controles</th></tr></thead><tbody>
       ${aFirmar.map((c) => { const a0 = c.aut[0] || {};
-        return `<tr><td><b>${esc(c.s)}</b></td><td>${c.filas.map((r) => `${esc(r.nro)} · ${M(r.importe)}<small class="d">pago ${dd(r.fecha_pago)} · ${esc(r.benef)}</small>`).join('')}</td><td class="num">${M(totF(c))}</td>
+        return `<tr><td><b>${esc(c.s)}</b>${c.arch.fecha_op !== fecha ? `<small class="d" style="color:var(--amb)">subido el ${dd(c.arch.fecha_op)}</small>` : ''}</td><td>${c.filas.map((r) => `${esc(r.nro)} · ${M(r.importe)}<small class="d">pago ${dd(r.fecha_pago)} · ${esc(r.benef)}</small>`).join('')}</td><td class="num">${M(totF(c))}</td>
           <td><span class="${c.aut.length ? 'ok' : 'mal'}">${c.aut.length ? '✓' : '✗'} Autorizado</span><small class="d">${c.aut.length ? 'por ' + esc(quien(a0.cargado_por)) + ' ' + esc(hora(a0.creado)) : 'sin OP'}</small>
             <span class="${c.ok ? 'ok' : 'mal'}">${c.ok ? '✓' : '✗'} Coincide con la OP</span><small class="d">importe, fecha de pago y beneficiario</small>${c.avisos.filter((x) => /retenciones|suman/.test(x)).map((x) => `<small class="d" style="color:var(--amb)">${esc(x)}</small>`).join('')}
             <span class="ok">✓ El banco importó lo mismo</span><small class="d">controlado por el robot antes de enviar a la firma ${esc(hora(c.arch.actualizado))}</small></td></tr>`; }).join('')}
       </tbody></table></div></details>
       <div class="eq-ops"><button class="btn sec" data-eq="estado">Ver si ya se firmó</button></div>
-      <div class="mn-src">Total a firmar: <b>$ ${M(aFirmar.reduce((s, c) => s + totF(c), 0))}</b> en ${aFirmar.reduce((s, c) => s + c.filas.length, 0)} cheque(s). Se firma en Credicoop → Firmar operaciones.</div></div>` : '';
+      <div class="mn-src">Total a firmar: <b>$ ${M(aFirmar.reduce((s, c) => s + totF(c), 0))}</b> en ${aFirmar.reduce((s, c) => s + c.filas.length, 0)} cheque(s). Se firma en Credicoop → Firmar operaciones${aFirmar.some((c) => c.arch.fecha_op < fecha) ? ` (en Credicoop poné fecha desde ${dd(aFirmar.map((c) => c.arch.fecha_op).sort()[0])} para ver las de días anteriores)` : ''}.</div></div>` : '';
     const otros = cr.env.filter((c) => c.arch.estado !== 'cargado');
     el.innerHTML = firma + `<div class="mn-card"><div class="mn-l">ECHEQ a emitir en Credicoop</div>
       <div class="eq-ops"><label>Día de la OP <input type="date" id="eqFecha" value="${fecha}"></label>
