@@ -292,7 +292,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 <script>
 {
 // versión: si en el servidor hay una más nueva, la app se recarga sola (el celu a veces guarda la vieja)
-const VERSION = '2026-12-18-1710';
+const VERSION = '2026-12-21-1130';
 const revisarVersion = () => fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.ok ? r.text() : '').then((v) => { v = v.trim();
   if (/access_token|error_description/.test(location.hash)) return; // volviendo del mail de confirmación: no recargar (se perdería el ingreso)
   if (v && v !== VERSION && sessionStorage.getItem('recargado') !== v) { sessionStorage.setItem('recargado', v); location.replace(location.pathname + '?v=' + v + location.hash); } }).catch(() => {});
@@ -303,7 +303,8 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) revi
 const URL_SB = 'https://sdytnmpzinbpfekfwckf.supabase.co';
 const KEY_SB = 'sb_publishable_U4uTnuTkFzsq6MbeNRa0TA_YWh_5dhH'; // clave pública: los permisos los controla la base (solo usuarios habilitados)
 const sb = supabase.createClient(URL_SB, KEY_SB);
-const ORDEN = ['BPN', 'Credicoop', 'Nacion', 'Galicia', 'Santander', 'Macro', 'Hipotecario', 'Chubut'];
+const ORDEN = ['BPN', 'Credicoop', 'Nacion', 'Galicia', 'Santander', 'Macro', 'Hipotecario', 'Chubut', 'BBVA', 'Comafi'];
+const esManual = (b) => datos.some((c) => c.banco === b && c.manual); // 21/12: bancos sin robot
 const NOMBRE = { Nacion: 'Nación', ARCA: 'ARCA (Cuentas Tributarias)', 'Mis Facilidades': 'ARCA (Mis Facilidades)', ECHEQ: 'ECHEQ Credicoop', 'ECHEQ firma': 'ECHEQ (ver firma)' };
 const CLAVE_ROBOT = { ECHEQ: 'echeq', 'ECHEQ firma': 'echeq_firma', ARCA: 'arca', 'Mis Facilidades': 'arca_mf', 'Mercado Pago': 'mercadopago', BPN: 'bpn', Credicoop: 'credicoop', Nacion: 'nacion', Galicia: 'galicia', Macro: 'macro', Hipotecario: 'hipotecario', Chubut: 'chubut', Santander: 'santander' };
 const POR_CUENTA = new Set(['BPN', 'Credicoop', 'Macro', 'Hipotecario', 'Chubut', 'Santander']);
@@ -446,9 +447,9 @@ function pintarDisp(bancos) {
     return `<section class="banco ${abiertos.has(b) ? 'abierto' : ''}" data-b="${esc(b)}">
       <button class="bhead" data-abrir="${esc(b)}"><span class="n">${esc(NOMBRE[b] || b)}<span class="t">acuerdos $ ${millones(d.acuerdo)}</span></span>
         <span class="s num ${d.total < 0 ? 'neg' : ''}">$ ${millones(d.total)}</span><span class="chev">›</span></button>
-      <div class="cuentas"><div class="bact"><button class="lnk" data-act="${esc(b)}">Actualizar ${esc(NOMBRE[b] || b)}</button></div>${d.filas.map((f) => { const k = b + '|' + f.s; return `<div class="dsoc ${tildadas.has(k) ? 'tild' : ''}">
+      <div class="cuentas"><div class="bact">${esManual(b) ? '<span class="manual-tag">carga manual</span>' : `<button class="lnk" data-act="${esc(b)}">Actualizar ${esc(NOMBRE[b] || b)}</button>`}</div>${d.filas.map((f) => { const k = b + '|' + f.s; return `<div class="dsoc ${tildadas.has(k) ? 'tild' : ''}">
           <div class="soc"><label><input type="checkbox" class="sel" data-sel="${esc(k)}" ${tildadas.has(k) ? 'checked' : ''} aria-label="Sumar ${esc(f.s)}">${esc(f.s)}</label></div>
-          <div class="det">saldo <span class="num ${f.saldo < 0 ? 'neg' : ''}">${millones(f.saldo)}</span> · acuerdo <span class="num">${millones(f.ac)}</span>${f.esp ? `<br><span class="esp">incluye especial ${millones(f.esp)} hasta ${fmtEsp(f.hasta)}</span>` : ''}${Math.abs(f.dif) >= 1 ? `<br><span class="esp">el banco retiene ${millones(-f.dif)} (dato del banco)</span>` : ''}</div>
+          <div class="det">saldo <span class="num ${f.saldo < 0 ? 'neg' : ''}">${millones(f.saldo)}</span> · acuerdo <span class="num">${millones(f.ac)}</span><button class="lnk acu soloadm" data-acub="${esc(b)}" data-acus="${esc(f.s)}" data-acui="${f.ac - f.esp}" title="Cambiar acuerdo">✎</button>${f.esp ? `<br><span class="esp">incluye especial ${millones(f.esp)} hasta ${fmtEsp(f.hasta)}</span>` : ''}${Math.abs(f.dif) >= 1 ? `<br><span class="esp">el banco retiene ${millones(-f.dif)} (dato del banco)</span>` : ''}</div>
           <div class="sal num ${f.disp < 0 ? 'neg' : ''}">$ ${$$(f.disp, 0)}</div></div>`; }).join('')}
         ${!RESTA_NEG.has(b) && d.filas.some((f) => f.disp < 0) ? '<div class="nota">Los disponibles en rojo no restan en el total del banco.</div>' : ''}
       </div></section>`;
@@ -528,12 +529,13 @@ function pintar() {
       <button class="bhead" data-abrir="${esc(b)}"><span class="n">${esc(NOMBRE[b] || b)}<span class="t">${cs.length} cuentas · ${esc(hora(ult))}${fallidos.has(b) ? '<span class="berr">✗ falló al actualizar</span>' : ''}${nAtras ? `<span class="berr">⚠ ${nAtras} cuenta${nAtras > 1 ? 's' : ''} sin actualizar</span>` : ''}</span></span>
         <span class="s num ${t < 0 ? 'neg' : ''}">$ ${millones(t)}</span><span class="chev">›</span></button>
       <div class="cuentas">
-        <div class="bact"><button class="lnk" data-act="${esc(b)}">Actualizar ${esc(NOMBRE[b] || b)}</button></div>
+        <div class="bact">${esManual(b) ? '<span class="manual-tag">carga manual: saldo y Excel semanal</span>' : `<button class="lnk" data-act="${esc(b)}">Actualizar ${esc(NOMBRE[b] || b)}</button>`}</div>
         ${cs.map((c) => `<div class="cta una${atras(c) ? ' atras' : ''}">
           <div class="soc">${esc(c.sociedad)}</div>
           <div class="det">${esc(c.nro_cuenta)}${usd(c) ? ' · USD' : ''} · ${esc(hora(c.actualizado))}${atras(c) ? ` <span class="berr">⚠ no se actualizó${POR_CUENTA.has(b) ? '' : ' (este banco se actualiza completo)'}</span>` : ''}</div>
           <div class="cbtns"><button class="mini" data-movs="${c.cuenta_id}">Movimientos</button>
-            ${POR_CUENTA.has(b) ? `<button class="mini" data-act="${esc(b)}" data-cta="${esc(c.nro_cuenta)}">Actualizar</button>` : ''}</div>
+            ${c.manual ? `<button class="mini soloadm" data-msaldo="${c.cuenta_id}" data-nom="${esc(b + ' ' + c.sociedad)}">Cargar saldo</button><button class="mini soloadm" data-mxls="${c.cuenta_id}" data-nom="${esc(b + ' ' + c.sociedad)}">Subir Excel</button>` : ''}
+            ${!c.manual && POR_CUENTA.has(b) ? `<button class="mini" data-act="${esc(b)}" data-cta="${esc(c.nro_cuenta)}">Actualizar</button>` : ''}</div>
           <div class="sal num ${Number(c.saldo) < 0 ? 'neg' : ''}">${usd(c) ? 'US$ ' : '$ '}${$$(c.saldo, 2)}</div>
         </div>`).join('')}
       </div></section>`;
@@ -855,7 +857,7 @@ $('bCrear').onclick = async () => {
 let yo = '';
 sb.auth.getSession().then((r) => { yo = (r.data.session && r.data.session.user.email) || ''; }).catch(() => {});
 sb.auth.onAuthStateChange((ev, ses) => { yo = (ses && ses.user && ses.user.email) || ''; });
-window.TES = { leidoHoy: () => datos.some((c) => c.banco === 'Credicoop' && c.actualizado && isoDia(new Date(c.actualizado)) === isoDia(new Date())), actualizar: (b) => actualizar(b), sb, $, esc, $$, millones, isoDia, aviso, comoFecha, bajarExcel, usuario: () => yo, modo: () => modo, traerMovs: (d, h, c) => traerMovs(d, h, c),
+window.TES = { cargar: () => cargar(), leidoHoy: () => datos.some((c) => c.banco === 'Credicoop' && c.actualizado && isoDia(new Date(c.actualizado)) === isoDia(new Date())), actualizar: (b) => actualizar(b), sb, $, esc, $$, millones, isoDia, aviso, comoFecha, bajarExcel, usuario: () => yo, modo: () => modo, traerMovs: (d, h, c) => traerMovs(d, h, c),
   // 18/12: acuerdos que quedan libres hoy, por banco y sociedad (disponible − saldo positivo)
   acuerdosLibres: () => [...new Set(datos.map((c) => c.banco))].flatMap((b) => dispBanco(b).filas.filter((f) => f.ac > 0).map((f) => ({ banco: NOMBRE[b] || b, soc: f.s, libre: Math.max(0, Math.min(f.ac, f.disp - Math.max(f.saldo, 0))) }))).filter((x) => x.libre > 1).sort((a, b) => b.libre - a.libre),
   // 18/12: datos de bancos para la IA (lo mismo que se ve en Saldo y Disponible)
@@ -873,6 +875,7 @@ window.TES = { leidoHoy: () => datos.some((c) => c.banco === 'Credicoop' && c.ac
 // 16/12: cambiar claves de bancos y ARCA (solo administradores)
 { const s = document.createElement('script'); s.src = 'claves.js?v=' + VERSION; document.body.appendChild(s); }
 { const s = document.createElement('script'); s.src = 'ia.js?v=' + VERSION; document.body.appendChild(s); }
+{ const s = document.createElement('script'); s.src = 'manuales.js?v=' + VERSION; document.body.appendChild(s); }
 sesionValida().then((ses) => { const ok = !!ses; mostrar(ok); if (ok) { cargar(); vigilar(); } }).catch(() => mostrar(false));
 sb.auth.onAuthStateChange((ev, ses) => { if (ev === 'SIGNED_IN' && ses && !datos.length) { mostrar(true); cargar(); } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('cab').hidden) cargar(); });
