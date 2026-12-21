@@ -1,0 +1,19 @@
+{
+  "manifest_version": 3,
+  "name": "Tesorería Global — enviar del banco",
+  "version": "1.0",
+  "description": "Con el banco abierto (BBVA Net Cash, Comafi, Santander Empresas), lee saldo y movimientos de la pantalla y los manda a la app de Tesorería.",
+  "permissions": ["storage", "scripting", "tabs"],
+  "host_permissions": [
+    "https://*.bbva.com.ar/*", "https://*.bbvanetcash.com.ar/*",
+    "https://*.comafi.com.ar/*",
+    "https://*.santander.com.ar/*",
+    "https://farmacias-global.github.io/*"
+  ],
+  "background": { "service_worker": "fondo.js" },
+  "content_scripts": [
+    { "matches": ["https://*.bbva.com.ar/*", "https://*.bbvanetcash.com.ar/*", "https://*.comafi.com.ar/*", "https://*.santander.com.ar/*"], "js": ["banco.js"], "run_at": "document_idle" },
+    { "matches": ["https://farmacias-global.github.io/tesoreria-app/*"], "js": ["app.js"], "run_at": "document_idle" }
+  ],
+  "icons": { "128": "icono.png" }
+}

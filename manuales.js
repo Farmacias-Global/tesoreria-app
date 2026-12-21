@@ -101,6 +101,30 @@
     T.cargar && T.cargar();
   }
 
+  // 21/12: lo que manda la extensión "Tesorería Global" desde la página del banco
+  window.addEventListener('message', async (e) => {
+    if (e.source !== window || !e.data || e.data.origen !== 'tes-ext' || e.data.tipo !== 'importar') return;
+    const d = e.data.datos;
+    const { data: ses } = await sb.auth.getSession(); if (!ses || !ses.session) return; // se procesa cuando inicies sesión
+    if (window.__tesImp === d.cuando) return; window.__tesImp = d.cuando;
+    window.postMessage({ origen: 'tes-app', tipo: 'recibido' }, location.origin);
+    try {
+      const { data: cs } = await sb.from('cuentas').select('id').eq('banco', d.banco).eq('sociedad', d.sociedad).eq('manual', true);
+      if (!cs || !cs.length) { alert(`No encuentro la cuenta manual ${d.banco} ${d.sociedad}.`); return; }
+      const cid = cs[0].id, fs = d.movs.map((m) => m.fecha).sort();
+      const txt = `Desde ${d.banco} — ${d.sociedad}\n` + (d.saldo != null ? `Saldo: $ ${$$(d.saldo)} (a hoy)\n` : '') +
+        (d.movs.length ? `${d.movs.length} movimientos del ${fs[0].split('-').reverse().join('/')} al ${fs[fs.length - 1].split('-').reverse().join('/')}\n` : '') + '\n¿Lo cargo?';
+      if (!confirm(txt)) return;
+      let msg = [];
+      if (d.movs.length) { const { data, error } = await sb.rpc('cargar_movs_manual', { p_cuenta: cid, p_filas: d.movs }); if (error) throw error; msg.push(`${data.nuevos} movimientos nuevos (${data.repetidos} ya estaban)`); }
+      if (d.saldo != null) { const hoy = new Date(Date.now() - 3 * 36e5).toISOString().slice(0, 10);
+        const { error } = await sb.rpc('cargar_saldo_manual', { p_cuenta: cid, p_fecha: hoy, p_saldo: d.saldo }); if (error) throw error; msg.push('saldo actualizado'); }
+      T.aviso(`${d.banco} ${d.sociedad}: ${msg.join(', ')}`, true); T.cargar && T.cargar();
+    } catch (x) { alert('No se pudo: ' + (x.message || x)); }
+  });
+  window.postMessage({ origen: 'tes-app', tipo: 'listo' }, location.origin);
+  sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_IN') window.postMessage({ origen: 'tes-app', tipo: 'listo' }, location.origin); });
+
   document.addEventListener('click', (e) => {
     const t = e.target.closest('button'); if (!t) return;
     if (t.dataset.msaldo) { e.stopPropagation(); cargarSaldo(t.dataset.msaldo, t.dataset.nom); }
