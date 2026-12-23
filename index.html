@@ -73,7 +73,7 @@ header{background:var(--head);border-bottom:2px solid var(--azul);color:#fff;pad
   </div><div class="tot"><div class="lbl" id="totLbl">Saldo total en pesos</div><div class="big num" id="total">—</div><div class="sub" id="subtot"></div></div>
   <div class="acts"><button class="btn pri" id="actTodo">Actualizar</button><button class="btn sec" id="verHoy">Informe</button><button class="btn sec" data-fl="abrirFlujo">Flujo</button><button class="btn sec" id="recargar">Refrescar</button><button class="btn sec" id="xlsSaldos">Excel</button></div></div>
   <input type="file" id="fNT" accept=".xlsx,.xls" hidden><input type="file" id="fCash" accept=".xlsx,.xlsm,.xls" hidden>
-  <nav class="vistas" role="tablist"><button data-vista="manana">Mañana</button><button data-vista="bancos">Bancos</button><button data-fl="abrirFlujo">Cash</button><button data-vista="impuestos">Impuestos</button><button data-vista="echeq">ECHEQ</button></nav>
+  <nav class="vistas" role="tablist"><button data-vista="manana">Mañana</button><button data-vista="bancos">Bancos</button><button data-fl="abrirFlujo">Cash</button><button data-vista="impuestos">Impuestos</button><button data-vista="echeq">ECHEQ</button><button data-vista="transf">Transferencias</button></nav>
   <div class="estado" id="estado"><span class="dot"></span><span id="estadoTxt"></span><span class="reloj" id="reloj"></span><button class="cerrar" id="estCerrar" aria-label="Cerrar">✕</button><div class="jobs" id="jobs"></div></div>
 </header>
 
@@ -114,6 +114,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 <section id="manana" hidden></section>
 <section id="impuestos" hidden></section>
 <section id="echeq" hidden></section>
+<section id="transf" hidden></section>
 <main id="lista" hidden></main>
 
 <style>
@@ -292,7 +293,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 <script>
 {
 // versión: si en el servidor hay una más nueva, la app se recarga sola (el celu a veces guarda la vieja)
-const VERSION = '2026-12-23-0857';
+const VERSION = '2026-12-23-1030';
 const revisarVersion = () => fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.ok ? r.text() : '').then((v) => { v = v.trim();
   if (/access_token|error_description/.test(location.hash)) return; // volviendo del mail de confirmación: no recargar (se perdería el ingreso)
   if (v && v !== VERSION && sessionStorage.getItem('recargado') !== v) { sessionStorage.setItem('recargado', v); location.replace(location.pathname + '?v=' + v + location.hash); } }).catch(() => {});
@@ -306,7 +307,7 @@ const sb = supabase.createClient(URL_SB, KEY_SB);
 const ORDEN = ['BPN', 'Credicoop', 'Nacion', 'Galicia', 'Santander', 'Macro', 'Hipotecario', 'Chubut', 'BBVA', 'Comafi'];
 const esManual = (b) => datos.some((c) => c.banco === b && c.manual); // 21/12: bancos sin robot
 const NOMBRE = { Nacion: 'Nación', ARCA: 'ARCA (Cuentas Tributarias)', 'Mis Facilidades': 'ARCA (Mis Facilidades)', ECHEQ: 'ECHEQ Credicoop', 'ECHEQ firma': 'ECHEQ (ver firma)' };
-const CLAVE_ROBOT = { ECHEQ: 'echeq', 'ECHEQ firma': 'echeq_firma', ARCA: 'arca', 'Mis Facilidades': 'arca_mf', 'Mercado Pago': 'mercadopago', BPN: 'bpn', Credicoop: 'credicoop', Nacion: 'nacion', Galicia: 'galicia', Macro: 'macro', Hipotecario: 'hipotecario', Chubut: 'chubut', Santander: 'santander' };
+const CLAVE_ROBOT = { ECHEQ: 'echeq', 'ECHEQ firma': 'echeq_firma', Transferencias: 'transf', ARCA: 'arca', 'Mis Facilidades': 'arca_mf', 'Mercado Pago': 'mercadopago', BPN: 'bpn', Credicoop: 'credicoop', Nacion: 'nacion', Galicia: 'galicia', Macro: 'macro', Hipotecario: 'hipotecario', Chubut: 'chubut', Santander: 'santander' };
 const POR_CUENTA = new Set(['BPN', 'Credicoop', 'Macro', 'Hipotecario', 'Chubut', 'Santander']);
 // categorías del tablero (Informe Diario)
 const TIPOS = ['Tarjeta de credito', 'Obras sociales', 'Mercado pago', 'Efectivo', 'Cuentas corrientes', 'Financiacion', 'Transferencias entre cuentas',
@@ -333,12 +334,13 @@ function mostrar(logueado) { $('login').hidden = logueado; $('cab').hidden = !lo
 // 14/12: pantallas "Mañana" (qué hay que pagar el próximo día hábil, del Cash) y "Bancos"
 let vistaAct = 'manana'; try { vistaAct = localStorage.getItem('vista') || 'manana'; } catch (e) {}
 function verVista(v) {
-  $('lista').hidden = v !== 'bancos'; $('manana').hidden = v !== 'manana'; $('impuestos').hidden = v !== 'impuestos'; $('echeq').hidden = v !== 'echeq';
+  $('lista').hidden = v !== 'bancos'; $('manana').hidden = v !== 'manana'; $('impuestos').hidden = v !== 'impuestos'; $('echeq').hidden = v !== 'echeq'; $('transf').hidden = v !== 'transf';
   document.querySelectorAll('[data-vista]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.vista === v));
   if (!v) return; vistaAct = v; try { localStorage.setItem('vista', v); } catch (e) {}
   if (v === 'manana' && window.TES && TES.pintarManana) TES.pintarManana();
   if (v === 'impuestos' && window.TES && TES.pintarImpuestos) TES.pintarImpuestos();
   if (v === 'echeq' && window.TES && TES.pintarEcheq) TES.pintarEcheq();
+  if (v === 'transf' && window.TES && TES.pintarTransf) TES.pintarTransf();
 }
 
 // La sesión dura 1 hora: al abrir la app hay que renovarla ANTES de leer, si no la base devuelve error o vacío
@@ -876,6 +878,7 @@ window.TES = { cargar: () => cargar(), leidoHoy: () => datos.some((c) => c.banco
 { const s = document.createElement('script'); s.src = 'claves.js?v=' + VERSION; document.body.appendChild(s); }
 { const s = document.createElement('script'); s.src = 'ia.js?v=' + VERSION; document.body.appendChild(s); }
 { const s = document.createElement('script'); s.src = 'manuales.js?v=' + VERSION; document.body.appendChild(s); }
+{ const s = document.createElement('script'); s.src = 'transf.js?v=' + VERSION; s.onload = () => { if (!$('cab').hidden && vistaAct === 'transf') TES.pintarTransf(); }; document.body.appendChild(s); }
 sesionValida().then((ses) => { const ok = !!ses; mostrar(ok); if (ok) { cargar(); vigilar(); } }).catch(() => mostrar(false));
 sb.auth.onAuthStateChange((ev, ses) => { if (ev === 'SIGNED_IN' && ses && !datos.length) { mostrar(true); cargar(); } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !$('cab').hidden) cargar(); });
