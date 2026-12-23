@@ -200,8 +200,10 @@
     return guardarOP(f.name, out);
   }
   // 23/12 Carla: autorizar un ECHEQ suelto sin OP (solo ella; la base lo controla). Queda en la OP "SIN OP — motivo".
-  function sinOp() {
+  async function sinOp() {
     document.getElementById('eqSinOp')?.remove();
+    const ult = {}; try { const r = await sb.rpc('echeq_ult_nro'); (r.data || []).forEach((x) => { ult[x.soc] = Number(x.nro); }); } catch (e) { /* sin sugerencia */ }
+    const sig = (s) => ult[s] ? String(ult[s] + 1) : '';
     const socs = [...new Set(Object.values(SOC))].sort();
     const d = document.createElement('div'); d.id = 'eqSinOp'; d.className = 'mn-card';
     d.innerHTML = `<div class="mn-l">Autorizar un cheque sin OP · día ${dd(fecha)}</div>
@@ -210,11 +212,15 @@
         <label>CUIT beneficiario<input name="ben" inputmode="numeric" placeholder="11 dígitos"></label>
         <label>Importe<input name="imp" inputmode="decimal" placeholder="1.234.567,89"></label>
         <label>Fecha de pago<input name="fp" type="date" value="${fecha}"></label>
-        <label>Nro. (opcional)<input name="nro"></label>
+        <label>Nro. de cheque<input name="nro" inputmode="numeric" value="${sig(socs[0])}"><small class="d" id="eqSoUlt">${ult[socs[0]] ? 'sigue al último usado: ' + ult[socs[0]] : 'sin número anterior registrado'}</small></label>
         <label style="grid-column:1/-1">Motivo<input name="mot" placeholder="Por qué va sin OP" maxlength="120"></label>
       </form>
       <div class="eq-ops"><button class="btn pri" data-eqso="ok">Autorizar</button><button class="btn sec" data-eqso="no">Cancelar</button></div>`;
     $('echeq').prepend(d);
+    d.querySelector('[name=soc]').addEventListener('change', (ev) => {
+      const so = ev.target.value; d.querySelector('[name=nro]').value = sig(so);
+      d.querySelector('#eqSoUlt').textContent = ult[so] ? 'sigue al último usado: ' + ult[so] : 'sin número anterior registrado';
+    });
     d.addEventListener('click', async (ev) => {
       const b = ev.target.closest('[data-eqso]'); if (!b) return;
       if (b.dataset.eqso === 'no') { d.remove(); return; }
