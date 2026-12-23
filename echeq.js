@@ -432,7 +432,7 @@
     el.innerHTML = firma + `<div class="mn-card"><div class="mn-l">ECHEQ a emitir en Credicoop</div>
       <div class="eq-ops"><label>Día de la OP <input type="date" id="eqFecha" value="${fecha}"></label>
         ${esAdmin ? '<button class="btn pri" data-eq="op">Subir OP (autorizado)</button>' : ''}
-        ${String(T.usuario() || '').toLowerCase() === 'cmarchant@farmaquen.com.ar' ? '<button class="btn sec" data-eq="sinop">ECHEQ individual sin OP</button>' : ''}
+        ${String(T.usuario() || '').toLowerCase() === 'cmarchant@farmaquen.com.ar' ? '<button class="btn sec" data-eq="sinop">ECHEQ individual sin OP</button><span id="eqAvAil"></span>' : ''}
         <button class="btn sec" data-eq="arch">Subir archivos ECHEQ</button>
         <button class="btn pri" data-eq="enviar" ${listos.length ? '' : 'disabled'}>Cargar en Credicoop (${listos.length})</button></div>
       <div class="mn-grid g3"><div><small>Autorizado pendiente</small><b class="num">${M(totA)}</b></div><div><small>En archivos pendientes</small><b class="num">${M(totP)}</b></div>
@@ -452,6 +452,7 @@
     const k = b.dataset.eq;
     if (k === 'op') $('eqOP').click();
     else if (k === 'sinop') sinOp();
+    else if (k === 'avisoail') panelAilin();
     if (k === 'arch') $('eqArch').click();
     if (k === 'estado') { T.actualizar('ECHEQ firma'); return; }
     if (k === 'enviar') {
@@ -489,6 +490,40 @@
       autorizado_pendiente: (datos.aut || []).filter((a) => !a.arch_id).map((a) => ({ soc: a.soc, importe: Number(a.importe), fecha_pago: a.fecha_pago, beneficiario_cuit: a.beneficiario_cuit })) };
   };
   T.pintarEcheq = async () => { await pintar(); marca().catch(() => {}); };
+  // 23/12 Carla: cuando el robot terminó de cargar los ECHEQ individuales sin OP, avisarle a Ailin para que los registre
+  let sinAviso = [];
+  async function avisoAilin() {
+    const el = document.getElementById('eqAvAil'); if (!el) return;
+    const r = await sb.from('echeq_arch').select('id,soc,filas,estado,autorizado,actualizado').like('archivo', 'ECHEQ_INDIVIDUAL_%').in('estado', ['cargado', 'firmado']).is('aviso_ailin', null).order('id');
+    sinAviso = r.data || [];
+    el.innerHTML = sinAviso.length ? ` <button class="btn pri" data-eq="avisoail">Avisar a Ailin (${sinAviso.length} sin OP)</button>` : '';
+  }
+  function textoAilin() {
+    const l = sinAviso.map((a) => { const f = a.filas[0] || {}, mot = String(((a.autorizado || [])[0] || {}).op || '').replace(/^SIN OP — /, '');
+      return `• ${a.soc} · ECHEQ ${f.nro} · ${f.benef} (CUIT ${f.benef_cuit}) · $ ${M(f.importe)} · pago ${dd(f.fecha_pago)} · ${a.estado === 'firmado' ? 'firmado' : 'a firmar'}${mot ? ' · ' + mot : ''}`; });
+    const tot = sinAviso.reduce((s, a) => s + Number((a.filas[0] || {}).importe || 0), 0);
+    return `Hola Ailin! Emití estos ECHEQ sin OP desde la app, para que hagas las registraciones:\n${l.join('\n')}\nTotal: $ ${M(tot)}\nGracias!`;
+  }
+  function panelAilin() {
+    document.getElementById('eqAilPan')?.remove();
+    const txt = textoAilin(), d = document.createElement('div'); d.id = 'eqAilPan'; d.className = 'mn-card';
+    d.innerHTML = `<div class="mn-l">Mensaje para Ailin</div><textarea style="width:100%;min-height:140px;box-sizing:border-box">${esc(txt)}</textarea>
+      <div class="eq-ops"><button class="btn pri" data-ail="wa">WhatsApp</button><button class="btn sec" data-ail="mail">Mail</button><button class="btn sec" data-ail="cp">Copiar</button><button class="btn sec" data-ail="no">Cerrar</button></div>
+      <small class="d">Al enviarlo quedan marcados como avisados y el botón desaparece.</small>`;
+    $('echeq').prepend(d);
+    d.addEventListener('click', async (ev) => {
+      const b = ev.target.closest('[data-ail]'); if (!b) return;
+      const t = d.querySelector('textarea').value;
+      if (b.dataset.ail === 'no') { d.remove(); return; }
+      if (b.dataset.ail === 'wa') window.open('https://wa.me/?text=' + encodeURIComponent(t), '_blank');
+      if (b.dataset.ail === 'mail') location.href = 'mailto:?subject=' + encodeURIComponent('ECHEQ emitidos sin OP') + '&body=' + encodeURIComponent(t);
+      if (b.dataset.ail === 'cp') { try { await navigator.clipboard.writeText(t); T.aviso('Copiado: pegáselo a Ailin.'); } catch (e) { d.querySelector('textarea').select(); } }
+      if (!confirm('¿Ya se lo mandaste a Ailin? (quedan marcados como avisados)')) return;
+      const { error } = await sb.rpc('echeq_sinop_avisar', { ids: sinAviso.map((a) => a.id) });
+      if (error) { alert('No se pudo marcar: ' + error.message); return; }
+      d.remove(); avisoAilin();
+    });
+  }
   const prev = T.alTerminar;
   T.alTerminar = (bs) => { if (prev) prev(bs); if (bs.includes('echeq') || bs.includes('echeq_firma')) { marca().catch(() => {}); if (!$('echeq').hidden) pintar(); } };
 })();
