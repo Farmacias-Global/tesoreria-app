@@ -9,7 +9,7 @@
   .ia *{box-sizing:border-box}
   .ia h2{margin:0;padding:8px 8px 8px 12px;font-size:15px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line)}
   .ia-x{width:32px;height:32px;flex:none;border-radius:50%;border:1px solid var(--line);background:#12384d;color:#fff;font-size:16px;line-height:1;cursor:pointer}
-  @media(max-width:600px){.ia-fondo{padding:0 8px calc(env(safe-area-inset-bottom) + 8px)}.ia{width:100%;max-width:100%;height:62dvh}}
+  @media(max-width:600px){.ia-fondo{padding:0 0 calc(env(safe-area-inset-bottom) + 8px);justify-content:center}.ia{width:calc(100vw - 16px);max-width:calc(100vw - 16px);height:62dvh}}
   .ia-msgs{flex:1;overflow:auto;padding:10px 12px;display:flex;flex-direction:column;gap:10px}
   .ia-m{padding:8px 10px;border-radius:12px;line-height:1.4;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;max-width:92%}
   .ia-m.yo{align-self:flex-end;background:#12384d}.ia-m.ia-r{align-self:flex-start;background:#0f2a3b;border:1px solid var(--line)}

@@ -9,7 +9,9 @@
   const css = document.createElement('style');
   css.textContent = `.soloadm{display:none!important}body.esadmin .soloadm{display:inline-flex!important}
   .manual-tag{font-size:11px;background:#eef3f8;color:#3a5876;border-radius:8px;padding:1px 6px;margin-left:6px}
-  .lnk.acu{font-size:12px;padding:0 4px;margin-left:4px}`;
+  button.lnk.acu{font-size:12px;padding:0 3px;margin:0 0 0 3px;border:0;background:none;min-height:0;height:auto;width:auto;line-height:1;vertical-align:baseline;color:var(--mut)}
+  body.esadmin button.lnk.acu{display:inline!important}
+  html,body{overflow-x:hidden;max-width:100%}`;
   document.head.appendChild(css);
 
   // número escrito a la argentina: "1.234.567,89", "-1234,5", "$ 1.000"
