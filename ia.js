@@ -19,16 +19,16 @@
   .ia textarea{flex:1;resize:none;height:54px;background:#07131d;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:8px;font:inherit}
   .ia small.n{display:block;color:var(--mut);padding:0 18px 10px;font-size:11px}`;
   css.textContent += `
-  .ia-robot{position:fixed;right:16px;bottom:calc(env(safe-area-inset-bottom) + 16px);width:66px;height:66px;border-radius:50%;border:3px solid #fff;background:#0f2a3b;
-    box-shadow:0 6px 18px rgba(0,0,0,.45),0 0 0 4px rgba(62,199,244,.25);padding:4px;cursor:pointer;z-index:900;animation:ia-flota 3s ease-in-out infinite}
+  .ia-robot{position:fixed;right:16px;bottom:calc(env(safe-area-inset-bottom) + 16px);width:46px;height:46px;border-radius:50%;border:2px solid #fff;background:#0f2a3b;
+    box-shadow:0 6px 18px rgba(0,0,0,.45),0 0 0 3px rgba(62,199,244,.25);padding:3px;cursor:pointer;z-index:900;animation:ia-flota 3s ease-in-out infinite}
   .ia-robot:active{transform:scale(.94)}
   .ia-robot .ojos{animation:ia-parpadeo 4s infinite;transform-origin:32px 29px}
-  .ia-globo{position:fixed;right:90px;bottom:calc(env(safe-area-inset-bottom) + 34px);background:#fff;color:#0b2f4a;font-weight:700;font-size:13px;padding:8px 12px;border-radius:14px 14px 4px 14px;
+  .ia-globo{position:fixed;right:70px;bottom:calc(env(safe-area-inset-bottom) + 22px);background:#fff;color:#0b2f4a;font-weight:700;font-size:12px;padding:6px 10px;border-radius:14px 14px 4px 14px;
     box-shadow:0 4px 14px rgba(0,0,0,.35);z-index:900;cursor:pointer;animation:ia-aparece .4s ease-out}
   @keyframes ia-flota{0%,100%{translate:0 0}50%{translate:0 -5px}}
   @keyframes ia-parpadeo{0%,92%,100%{transform:scaleY(1)}95%{transform:scaleY(.1)}}
   @keyframes ia-aparece{from{opacity:0;translate:10px 0}to{opacity:1;translate:0 0}}
-  main,.mn{padding-bottom:96px}
+  main,.mn{padding-bottom:72px}
   @media (prefers-reduced-motion:reduce){.ia-robot,.ia-robot .ojos,.ia-globo{animation:none}}`;
   document.head.appendChild(css);
   const ROBOT = `<svg viewBox="0 0 64 64" width="100%" height="100%" aria-hidden="true">
@@ -42,7 +42,18 @@
       <rect x="22" y="49" width="20" height="11" rx="5" fill="#0b2f4a"/><text x="32" y="58" text-anchor="middle" font-family="Arial Black,Arial,sans-serif" font-weight="900" font-size="9" fill="#3ec7f4">G</text>
     </svg>`;
 
-  const historia = []; let cache = null, cacheT = 0;
+  const historia = []; let cache = null, cacheT = 0, pendiente = null;
+  // cuando terminan los robots que pidió la IA, se retoma la pregunta (aunque el cuadro esté cerrado, al reabrirlo se ve)
+  const prevFin = T.alTerminar;
+  T.alTerminar = (bs) => {
+    if (prevFin) prevFin(bs);
+    if (!pendiente) return; const p = pendiente; pendiente = null;
+    const i = historia.findIndex((m) => m.espera); if (i >= 0) historia.splice(i, 1);
+    cache = null;
+    if (!document.querySelector('.ia-fondo')) abrir();
+    setTimeout(() => { const q = document.getElementById('iaQ'), fm = document.getElementById('iaF'); if (!q || !fm) return;
+      q.value = `Ya terminó la consulta del robot (${bs.join(', ')}). Con los datos actualizados respondé: ${p.pregunta}`; fm.requestSubmit(); }, 400);
+  };
   const EJ = ['¿Cuánto disponible tenemos hoy por banco?', '¿Qué semana se complica y cuánto falta?', '¿Qué vence mañana?', '¿Cuánto vence de financiación esta semana por banco?', '¿Qué cuotas de planes están sin pagar?', '¿Cómo están los ECHEQ de hoy?'];
 
   async function juntarDatos() {
@@ -85,8 +96,16 @@
         let msg = data && data.texto;
         if (error) { let m = error.message; try { const j = await error.context.json(); if (j && j.error) m = j.error; } catch (x) {} throw new Error(m); }
         historia.pop(); historia.push({ rol: 'assistant', texto: msg || '(sin respuesta)' });
+        // 23/12 Carla: la IA puede pedir que un robot consulte el banco; cuando termina, vuelve a preguntar sola
+        const rob = (data && data.actualizar || []).filter(Boolean);
+        if (rob.length) esperarRobots(rob, pregunta);
       } catch (e) { historia.pop(); historia.push({ rol: 'assistant', texto: 'No pude responder: ' + (e.message || e), err: true }); }
       pintar();
+    }
+    function esperarRobots(rob, pregunta) {
+      historia.push({ rol: 'assistant', texto: '⏳ Consultando ' + rob.join(', ') + ' con el robot (tarda entre 1 y 5 minutos; podés cerrar este cuadro, te aviso acá).', espera: true }); pintar();
+      pendiente = { rob, pregunta };
+      rob.forEach((b) => T.actualizar(b));
     }
     f.querySelector('#iaF').addEventListener('submit', (e) => { e.preventDefault(); enviar(); });
     q.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); enviar(); } });

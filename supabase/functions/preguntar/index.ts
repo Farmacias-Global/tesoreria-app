@@ -16,11 +16,14 @@ Reglas:
 - Respondé en español rioplatense, directo y corto. Montos en pesos con separador de miles (ej. $ 1.234.567) o en millones cuando son grandes (ej. 437 M).
 - Si el dato no está en DATOS, decilo claramente ("no lo tengo en la app") y no inventes ni estimes.
 - Decí de qué fecha/hora es el dato cuando importe (saldos: "actualizado …").
-- No podés hacer cambios (mover fechas, marcar pagos, mandar ECHEQ, entrar a bancos): si te lo piden, explicá en qué pantalla de la app se hace.
+- No podés hacer cambios (mover fechas, marcar pagos, mandar ECHEQ, operar en bancos): si te lo piden, explicá en qué pantalla de la app se hace.
+- Sí podés pedir que un robot CONSULTE un banco (herramienta consultar_banco: solo lee saldos y movimientos, no opera). Usala cuando la pregunta necesita datos más nuevos que los que hay (ej. "¿se rechazó algo hoy en Credicoop?" y la última actualización de ese banco es vieja o no aparece). Primero mirá con buscar_movimientos; si hace falta, pedí el robot. Después de pedirlo, contestá SOLO que estás consultando el banco y que en unos minutos respondés: no inventes el resultado. Cuando el robot termina, la app te vuelve a preguntar con los datos nuevos. No lo pidas de nuevo si el mensaje dice que ya terminó la consulta del robot.
 - "Disponible" = saldo + acuerdos (descubierto). El flujo arranca del disponible.
 - No des asesoramiento de inversión.
 - Para MOVIMIENTOS bancarios (débitos, créditos, transferencias, cheques pagados, cobros de tarjetas, etc.) usá las herramientas buscar_movimientos y resumen_movimientos: no vienen en DATOS. Los tipos (clasificación) son, por ejemplo: Tarjeta de credito, Obras sociales, Efectivo, Cuentas corrientes, Mercado pago, Financiacion, Prestamos, Mercaderia, Mercaderia drog, Sueldos, Impuestos arca, Impuestos bancarios, Comisiones bancarias, Servicios contratados, Transferencias entre cuentas. Bancos: Nacion, Galicia, BPN, Credicoop, Macro, Hipotecario, Chubut. Sociedades por sigla (FQ, MT, GB…).
 - Si una búsqueda trae muchos renglones, resumí (totales, los más grandes) en vez de listar todo.`;
+// bancos que la IA puede mandar a consultar (nombre como en la app). No incluye 'ECHEQ' (ese carga cheques en Credicoop).
+const ROBOTS = ["BPN", "Credicoop", "Nacion", "Galicia", "Santander", "Macro", "Hipotecario", "Chubut", "Mercado Pago", "ARCA", "Mis Facilidades", "ECHEQ firma"];
 const TOOLS = [
   { name: "buscar_movimientos", description: "Busca movimientos bancarios (uno por renglón) de las cuentas del grupo. Máximo 62 días por consulta y 400 renglones. Importe: positivo = crédito/ingreso, negativo = débito/egreso.",
     input_schema: { type: "object", properties: {
@@ -32,6 +35,8 @@ const TOOLS = [
     input_schema: { type: "object", properties: {
       desde: { type: "string" }, hasta: { type: "string" }, agrupar: { type: "string", enum: ["tipo", "dia", "banco", "sociedad", "banco_sociedad", "dia_tipo", "contraparte"] },
       banco: { type: "string" }, sociedad: { type: "string" }, signo: { type: "string", enum: ["ingreso", "egreso"] } }, required: ["desde", "hasta"] } },
+  { name: "consultar_banco", description: "Pide que el robot del banco entre y traiga saldos y movimientos actualizados (solo consulta, tarda 1 a 5 minutos). Para ECHEQ, 'ECHEQ firma' mira si se firmaron o quedaron retenidos.",
+    input_schema: { type: "object", properties: { banco: { type: "string", enum: ROBOTS } }, required: ["banco"] } },
 ];
 
 Deno.serve(async (req) => {
@@ -62,7 +67,7 @@ Deno.serve(async (req) => {
     headers: { "x-api-key": API, "anthropic-version": "2023-06-01", "content-type": "application/json" },
     body: JSON.stringify({ model: Deno.env.get("IA_MODELO") ?? "claude-sonnet-5-5", max_tokens: 2000, system: SISTEMA, tools: TOOLS, messages: m }),
   });
-  let x: any = null; let tin = 0, tout = 0;
+  let x: any = null; let tin = 0, tout = 0; const pedidos: string[] = [];
   for (let vuelta = 0; vuelta < 6; vuelta++) {
     const r = await llamar(msgs);
     if (!r.ok) return json({ error: "La IA no respondió (" + r.status + "): " + (await r.text()).slice(0, 300) }, 502);
@@ -73,6 +78,12 @@ Deno.serve(async (req) => {
     for (const u of usos) {
       const i = u.input ?? {};
       let res: unknown;
+      if (u.name === "consultar_banco") {
+        const bco = ROBOTS.includes(i.banco) ? i.banco : null;
+        if (bco && !pedidos.includes(bco)) pedidos.push(bco);
+        resultados.push({ type: "tool_result", tool_use_id: u.id, content: bco ? `Pedido: la app lanza el robot de ${bco}. Decile al usuario que estás consultando y que en unos minutos le respondés.` : "Banco no válido" });
+        continue;
+      }
       try {
         const { data, error } = u.name === "buscar_movimientos"
           ? await sb.rpc("ia_movimientos", { p_desde: i.desde, p_hasta: i.hasta, p_banco: i.banco ?? null, p_sociedad: i.sociedad ?? null, p_texto: i.texto ?? null,
@@ -91,5 +102,5 @@ Deno.serve(async (req) => {
     const adm = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
     await adm.from("ia_log").insert({ email: u?.user?.email ?? null, pregunta: pregunta.slice(0, 500), tokens_in: tin, tokens_out: tout });
   } catch (_) { /* el registro no frena la respuesta */ }
-  return json({ texto });
+  return json({ texto, actualizar: pedidos });
 });

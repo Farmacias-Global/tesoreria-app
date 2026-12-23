@@ -1008,7 +1008,8 @@
     tq = setTimeout(() => { vista.filtro = v; pintar(); const q = document.querySelector('.fl-q'); if (q) { q.focus(); q.setSelectionRange(v.length, v.length); } }, 300);
   });
   T.flujoCerrado = () => { $('hoja').querySelector('.panel').classList.remove('ancho'); };
-  T.alTerminar = (bs) => { if (bs.includes('arca') || bs.includes('arca_mf') || bs.includes('credicoop') || bs.includes('macro')) { F = null; refrescar(); } };
+  const prevFinF = T.alTerminar;
+  T.alTerminar = (bs) => { if (prevFinF) prevFinF(bs); if (bs.includes('arca') || bs.includes('arca_mf') || bs.includes('credicoop') || bs.includes('macro')) { F = null; refrescar(); } };
   // 18/12: lo que ve la IA del Cash, impuestos y financiación (resumido, en millones donde conviene)
   T.flujoIA = async () => {
     if (!F) { cargando = cargando || cargarDatos(); F = F || await cargando; }
