@@ -77,7 +77,8 @@
     ]).then((r) => { benef = (r[2] && r[2].data) || []; terceros = !!(r[3] && r[3].data && r[3].data.valor === 'si'); if (!terceros && tipo === 'terceros') tipo = null; return r; });
     if (a.error) throw new Error(a.error.message);
     filas = a.data || []; socs = {}; ctas = (c.data || []).filter((x) => !usdCta(x));
-    (c.data || []).forEach((x) => { const s = x.sociedad.replace(/\d+$/, ''); (socs[x.banco] = socs[x.banco] || new Set()).add(s); });
+    // 23/12 Carla: cada cuenta por separado (FQ y FQ1 en Credicoop, GB y GB1, MT y MT1)
+    (c.data || []).filter((x) => !usdCta(x)).forEach((x) => { (socs[x.banco] = socs[x.banco] || new Set()).add(x.sociedad); });
   }
 
   // 23/12 Carla: pantalla limpia — 3 opciones; al elegir se despliega el formulario; listados plegables; datos del robot como comentarios
@@ -151,9 +152,13 @@
       + seccion('hechas', 'Historial (20 días)', hechas, tabla(hechas, false));
     el.querySelectorAll('details[data-trsec]').forEach((d) => d.addEventListener('toggle', () => { d.open ? abiertos.add(d.dataset.trsec) : abiertos.delete(d.dataset.trsec); }));
     const fm = el.querySelector('#trForm'); if (!fm) return;
-    const ponerSocs = () => { const b = fm.banco.value; fm.soc.innerHTML = [...(socs[b] || [])].sort().map((s) => `<option>${esc(s)}</option>`).join(''); };
+    const ctaDe = (b, so) => ctas.find((c) => c.banco === b && c.sociedad === so);
+    const corto = (c) => c ? ((String(c.descripcion || '').match(/191-\d{3}-(\d{6}\/\d)/) || [])[1] || String(c.nro_cuenta || '').slice(-8)) : '';
+    const ponerSocs = () => { const b = fm.banco.value; const ls = [...(socs[b] || [])].sort();
+      fm.soc.innerHTML = ls.map((so) => { const dup = ls.filter((x) => sinNum(x) === sinNum(so)).length > 1; return `<option value="${esc(so)}">${esc(sinNum(so))}${dup ? ' · cta ' + esc(corto(ctaDe(b, so))) : ''}</option>`; }).join(''); };
     const ponerDest = () => { if (!fm.ctadest) return; const so = sinNum(fm.soc.value);
-      const ls = ctas.filter((c) => (tipo === 'propias' ? sinNum(c.sociedad) === so : sinNum(c.sociedad) !== so))
+      const orig = ctaDe(fm.banco.value, fm.soc.value);
+      const ls = ctas.filter((c) => (tipo === 'propias' ? sinNum(c.sociedad) === so && (!orig || c.id !== orig.id) : sinNum(c.sociedad) !== so))
         .sort((x, y) => x.sociedad.localeCompare(y.sociedad) || x.banco.localeCompare(y.banco));
       fm.ctadest.innerHTML = ls.map((c) => { const d = destCta(c); return `<option value="${c.id}" ${d ? '' : 'disabled'}>${esc(c.sociedad)} · ${esc(ab(c.banco))} · ${esc(c.nro_cuenta)}${d ? '' : ' (falta CBU)'}</option>`; }).join('') || '<option disabled>No hay cuentas</option>'; };
     fm.soc.addEventListener('change', ponerDest);
@@ -253,6 +258,7 @@
     const a = b.dataset.tr;
     if (a === 'agregar') {
       const fm = $('trForm'); const f = Object.fromEntries(new FormData(fm)); f.tipo = tipo;
+      const co = ctas.find((c) => c.banco === f.banco && c.sociedad === f.soc); if (co) f.cuenta_origen = co.nro_cuenta;
       if (tipo !== 'terceros') {
         const c = ctas.find((x) => String(x.id) === String(f.ctadest)); if (!c) { alert('Elegí la cuenta destino'); return; }
         f.destino = destCta(c); f.cuit = SOC_CUIT[sinNum(c.sociedad)] || ''; f.destino_soc = c.sociedad; f.titular = `${c.sociedad} · ${c.banco} ${(String(c.descripcion || '').match(/191-\d{3}-\d{6}\/\d/) || [c.nro_cuenta])[0]}`;
