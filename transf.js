@@ -30,6 +30,8 @@
   #transf .tr-1l{white-space:nowrap}#transf .tr-nro{font-size:11px;color:var(--mut);margin-left:4px}
   #transf .tr-ops3{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin-top:8px}
   #transf .tr-op{padding:14px 10px;border-radius:12px;border:1px solid var(--line);background:#0f2a3b;color:var(--ink);font:inherit;font-weight:700;cursor:pointer}
+  @media(max-width:600px){#transf .tr-ops3{grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}#transf .tr-op{padding:10px 4px;font-size:12px;line-height:1.2;border-radius:10px}}
+  #transf .tr-cel{display:none}@media(max-width:600px){#transf .tr-lg{display:none}#transf .tr-cel{display:inline}}
   #transf .tr-op.on{background:#12384d;border-color:#3ec7f4}#transf .tr-op:disabled{opacity:.45;cursor:not-allowed}
   #transf .tr-com{display:flex;flex-direction:column;gap:6px;padding:4px 0 8px}
   #transf .tr-bur{background:#0f2a3b;border:1px solid var(--line);border-radius:10px;padding:7px 10px;font-size:12px;max-width:640px}
@@ -123,7 +125,8 @@
     const seccion = (k, titulo, lista, cuerpo) => `<div class="mn-card"><details data-trsec="${k}" ${abiertos.has(k) ? 'open' : ''}><summary class="mn-l" style="cursor:pointer">${titulo} (${lista.length})${lista.length ? ' · $ ' + M(tot(lista)) : ''}</summary>${cuerpo}</details></div>`;
     const soySil = String(T.usuario() || '').toLowerCase() === SILVESTRINI;
     const opciones = `<div class="tr-ops3">${Object.entries(TIPOS).map(([k, v]) => { const off = k === 'terceros' && !terceros;
-        return `<button class="tr-op ${tipo === k ? 'on' : ''}" data-trtipo="${k}" ${off ? 'disabled title="Deshabilitado: lo habilita Silvestrini"' : ''}>${v}${off ? ' 🔒' : ''}</button>`; }).join('')}</div>
+        const corto = { terceros: 'A terceros', grupo: 'Grupo', propias: 'Propias' }[k];
+        return `<button class="tr-op ${tipo === k ? 'on' : ''}" data-trtipo="${k}" ${off ? 'disabled title="Deshabilitado: lo habilita Silvestrini"' : ''}><span class="tr-lg">${v}</span><span class="tr-cel">${corto}</span>${off ? ' 🔒' : ''}</button>`; }).join('')}</div>
       ${soySil ? `<div class="ops"><button class="btn sec" data-trterc="${terceros ? 'no' : 'si'}">${terceros ? 'Deshabilitar transferencias a terceros' : 'Habilitar transferencias a terceros'}</button></div>` : ''}`;
     const campoDestino = tipo === 'terceros' ? `
         <label style="grid-column:1/-1">Beneficiario (de la agenda)<input name="nombre" list="trBenef" placeholder="Escribí nombre o CUIT y elegí"><datalist id="trBenef">${benef.map((b) => `<option value="${esc(b.nombre)} · ${esc(b.cuit || '')}">${esc(b.destino)}</option>`).join('')}</datalist></label>
