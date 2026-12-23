@@ -21,6 +21,7 @@ Reglas:
 - "Disponible" = saldo + acuerdos (descubierto). El flujo arranca del disponible.
 - No des asesoramiento de inversión.
 - Para MOVIMIENTOS bancarios (débitos, créditos, transferencias, cheques pagados, cobros de tarjetas, etc.) usá las herramientas buscar_movimientos y resumen_movimientos: no vienen en DATOS. Los tipos (clasificación) son, por ejemplo: Tarjeta de credito, Obras sociales, Efectivo, Cuentas corrientes, Mercado pago, Financiacion, Prestamos, Mercaderia, Mercaderia drog, Sueldos, Impuestos arca, Impuestos bancarios, Comisiones bancarias, Servicios contratados, Transferencias entre cuentas. Bancos: Nacion, Galicia, BPN, Credicoop, Macro, Hipotecario, Chubut. Sociedades por sigla (FQ, MT, GB…).
+- Si preguntan por cheques que se pueden vender / venta de cheques / cupo para financiar: usá financiacion_semana (por defecto esta semana) y decí, por banco de venta, cuánto de lo financiado ya se debitó en la semana (eso libera cupo para volver a vender) y cuánto falta debitar. Nombrá los bancos y los importes.
 - Para operaciones RECHAZADAS, retenidas o pendientes de firma (transferencias, préstamos, ECHEQ, pagos) usá operaciones_banco: es el Registro de Operaciones de Credicoop (un préstamo rechazado NO aparece como movimiento). Si lo que hay es viejo (campo visto) pedí el robot de Credicoop.
 - Si una búsqueda trae muchos renglones, resumí (totales, los más grandes) en vez de listar todo.`;
 // bancos que la IA puede mandar a consultar (nombre como en la app). No incluye 'ECHEQ' (ese carga cheques en Credicoop).
@@ -38,6 +39,8 @@ const TOOLS = [
       banco: { type: "string" }, sociedad: { type: "string" }, signo: { type: "string", enum: ["ingreso", "egreso"] } }, required: ["desde", "hasta"] } },
   { name: "operaciones_banco", description: "Registro de Operaciones de Credicoop (lo lee el robot de Credicoop): cada operación con fecha, descripción, importe, estado (Aceptada, Rechazada, Retenida, Enviada a la firma…), sociedad y cuándo se vio por última vez (visto).",
     input_schema: { type: "object", properties: { estado: { type: "string", description: "texto a buscar en el estado, ej. rechaz" }, sociedad: { type: "string" }, texto: { type: "string", description: "busca en la descripción" } } } },
+  { name: "financiacion_semana", description: "Cheques de FINANCIACIÓN (vendidos) que vencen entre dos fechas: banco donde se vendieron, si ya se debitaron (fecha y cuenta) y resumen por banco. Sirve para saber qué cupo de venta de cheques se liberó en la semana.",
+    input_schema: { type: "object", properties: { desde: { type: "string", description: "AAAA-MM-DD (por defecto lunes de esta semana)" }, hasta: { type: "string", description: "AAAA-MM-DD (por defecto domingo de esta semana)" } } } },
   { name: "consultar_banco", description: "Pide que el robot del banco entre y traiga saldos y movimientos actualizados (solo consulta, tarda 1 a 5 minutos). Para ECHEQ, 'ECHEQ firma' mira si se firmaron o quedaron retenidos.",
     input_schema: { type: "object", properties: { banco: { type: "string", enum: ROBOTS } }, required: ["banco"] } },
 ];
@@ -85,6 +88,17 @@ Deno.serve(async (req) => {
         const bco = ROBOTS.includes(i.banco) ? i.banco : null;
         if (bco && !pedidos.includes(bco)) pedidos.push(bco);
         resultados.push({ type: "tool_result", tool_use_id: u.id, content: bco ? `Pedido: la app lanza el robot de ${bco}. Decile al usuario que estás consultando y que en unos minutos le respondés.` : "Banco no válido" });
+        continue;
+      }
+      if (u.name === "financiacion_semana") {
+        const hoy = new Date(Date.now() - 3 * 3600e3); const dow = (hoy.getUTCDay() + 6) % 7;
+        const lun = new Date(hoy.getTime() - dow * 864e5).toISOString().slice(0, 10), dom = new Date(hoy.getTime() + (6 - dow) * 864e5).toISOString().slice(0, 10);
+        const { data, error } = await sb.rpc("financ_semana", { desde: i.desde || lun, hasta: i.hasta || dom });
+        const filas = (data ?? []).filter((x: any) => x.estado !== "IGNORADO");
+        const res: Record<string, any> = {};
+        for (const x of filas) { const b = x.banco_venta || "Sin dato"; const r = res[b] || (res[b] = { banco: b, cheques: 0, vence: 0, debitado: 0, pendiente: 0 });
+          r.cheques++; r.vence += Number(x.monto); if (x.debito_fecha) r.debitado += Number(x.monto); else r.pendiente += Number(x.monto); }
+        resultados.push({ type: "tool_result", tool_use_id: u.id, content: JSON.stringify(error ? { error: error.message } : { desde: i.desde || lun, hasta: i.hasta || dom, por_banco: Object.values(res), cheques: filas }).slice(0, 60000) });
         continue;
       }
       if (u.name === "operaciones_banco") {
