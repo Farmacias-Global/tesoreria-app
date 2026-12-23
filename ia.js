@@ -4,20 +4,20 @@
   const T = window.TES; if (!T) return;
   const $ = T.$, esc = T.esc;
   const css = document.createElement('style');
-  css.textContent = `.ia-fondo{position:fixed;inset:0;background:rgba(3,10,16,.6);z-index:1000;display:flex;justify-content:flex-end}
-  .ia{width:min(520px,100%);height:100%;height:100dvh;background:#0b1d2a;border-left:1px solid var(--line);display:flex;flex-direction:column}
-  .ia h2{margin:0;padding:calc(env(safe-area-inset-top) + 12px) 14px 12px 18px;font-size:18px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line)}
-  .ia-x{width:40px;height:40px;border-radius:50%;border:1px solid var(--line);background:#12384d;color:#fff;font-size:20px;line-height:1;cursor:pointer}
-  @media(max-width:600px){.ia-fondo{align-items:flex-end}.ia{width:100%;height:88vh;height:88dvh;border-left:0;border-top:1px solid var(--line);border-radius:18px 18px 0 0}
-    .ia h2{padding-top:12px}.ia form{padding-bottom:calc(env(safe-area-inset-bottom) + 10px)}.ia-m{max-width:100%}}
-  .ia-msgs{flex:1;overflow:auto;padding:14px 18px;display:flex;flex-direction:column;gap:10px}
-  .ia-m{padding:10px 12px;border-radius:12px;line-height:1.45;font-size:14px;white-space:pre-wrap;max-width:92%}
+  css.textContent = `.ia-fondo{position:fixed;inset:0;background:rgba(3,10,16,.35);z-index:1000;display:flex;justify-content:flex-end;align-items:flex-end;padding:0 14px calc(env(safe-area-inset-bottom) + 14px) 0;box-sizing:border-box}
+  .ia{width:360px;max-width:calc(100vw - 28px);height:520px;max-height:calc(100dvh - 40px);background:#0b1d2a;border:1px solid var(--line);border-radius:16px;display:flex;flex-direction:column;overflow:hidden;box-sizing:border-box;box-shadow:0 10px 30px rgba(0,0,0,.5)}
+  .ia *{box-sizing:border-box}
+  .ia h2{margin:0;padding:8px 8px 8px 12px;font-size:15px;display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line)}
+  .ia-x{width:32px;height:32px;flex:none;border-radius:50%;border:1px solid var(--line);background:#12384d;color:#fff;font-size:16px;line-height:1;cursor:pointer}
+  @media(max-width:600px){.ia-fondo{padding:0 8px calc(env(safe-area-inset-bottom) + 8px)}.ia{width:100%;max-width:100%;height:62dvh}}
+  .ia-msgs{flex:1;overflow:auto;padding:10px 12px;display:flex;flex-direction:column;gap:10px}
+  .ia-m{padding:8px 10px;border-radius:12px;line-height:1.4;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;max-width:92%}
   .ia-m.yo{align-self:flex-end;background:#12384d}.ia-m.ia-r{align-self:flex-start;background:#0f2a3b;border:1px solid var(--line)}
   .ia-m.err{border-color:var(--neg);color:var(--neg)}.ia-m b{color:#fff}
   .ia-ej{display:flex;flex-wrap:wrap;gap:6px}.ia-ej button{font-size:12px}
-  .ia form{display:flex;gap:8px;padding:12px 18px;border-top:1px solid var(--line)}
-  .ia textarea{flex:1;resize:none;height:54px;background:#07131d;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:8px;font:inherit}
-  .ia small.n{display:block;color:var(--mut);padding:0 18px 10px;font-size:11px}`;
+  .ia form{display:flex;gap:6px;padding:8px 10px;border-top:1px solid var(--line)}.ia form .btn{flex:none;padding:6px 12px}
+  .ia textarea{flex:1;min-width:0;resize:none;height:40px;font-size:14px!important;background:#07131d;color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:8px;font:inherit}
+  .ia small.n{display:block;color:var(--mut);padding:0 12px 6px;font-size:10px}`;
   css.textContent += `
   .ia-robot{position:fixed;right:16px;bottom:calc(env(safe-area-inset-bottom) + 16px);width:46px;height:46px;border-radius:50%;border:2px solid #fff;background:#0f2a3b;
     box-shadow:0 6px 18px rgba(0,0,0,.45),0 0 0 3px rgba(62,199,244,.25);padding:3px;cursor:pointer;z-index:900;animation:ia-flota 3s ease-in-out infinite}
@@ -68,7 +68,7 @@
 
   function abrir() {
     const f = document.createElement('div'); f.className = 'ia-fondo';
-    f.innerHTML = `<div class="ia" role="dialog" aria-label="Preguntar a la IA"><h2><span style="display:flex;align-items:center;gap:10px"><span style="width:38px;height:38px;display:inline-block">${ROBOT}</span>Globi, tu ayudante</span> <button class="ia-x" type="button" data-cerrar aria-label="Cerrar">✕</button></h2>
+    f.innerHTML = `<div class="ia" role="dialog" aria-label="Preguntar a la IA"><h2><span style="display:flex;align-items:center;gap:10px"><span style="width:26px;height:26px;display:inline-block">${ROBOT}</span>Globi, tu ayudante</span> <button class="ia-x" type="button" data-cerrar aria-label="Cerrar">✕</button></h2>
       <div class="ia-msgs" id="iaMsgs"></div>
       <small class="n">La IA contesta con los datos de la app (bancos, Cash, impuestos, ECHEQ). No cambia nada. Puede equivocarse: los números importantes, confirmalos en la pantalla.</small>
       <form id="iaF"><textarea id="iaQ" placeholder="Escribí tu pregunta…" aria-label="Pregunta"></textarea><button class="btn pri" type="submit">Enviar</button></form></div>`;
