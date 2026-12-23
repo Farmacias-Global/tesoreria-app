@@ -8,7 +8,8 @@
   const BANCOS_OK = ['Credicoop', 'Galicia', 'BPN', 'Macro']; // bancos donde el robot ya sabe cargar
   const EST = { pendiente: ['', 'En la app'], enviar: ['amb', 'Enviada al robot…'], cargando: ['amb', 'Cargando en el banco…'], cargada: ['ok', 'Cargada (falta firma)'],
     firmada: ['ok', '✓ Firmada'], rechazada: ['mal', '✗ Rechazada'], error: ['mal', 'Error'], anulada: ['', 'Anulada'] };
-  let filas = [], socs = {}, sel = new Set(), benef = [], ctas = [], tipo = 'terceros';
+  let filas = [], socs = {}, sel = new Set(), benef = [], ctas = [], tipo = 'grupo', terceros = false; // 23/12 Carla: terceros deshabilitado hasta que lo habilite Silvestrini
+  const SILVESTRINI = 'lsilvestrini@farmaciasglobal.com.ar';
   // 23/12 Carla: solapas — a terceros / entre cuentas del grupo / entre cuentas propias
   const SOC_CUIT = { MT: '30564621222', RT: '30715276670', GB: '33709997489', AP: '30712129723', FQ: '30649266499', CR: '30660237751', TF: '30684496340', DB: '30714361984',
     RH: '30714518514', BP: '30716424959', OS: '30716947676', HS: '30716957809', TR: '30716957841', PB: '33715952039', LJ: '30719477417', PS: '30719477506', HB: '33719477459', SE: '30718787382' };
@@ -61,7 +62,8 @@
       sb.from('transf').select('*').or(`estado.in.(pendiente,enviar,cargando,cargada,error),creado.gte.${desde}`).order('id', { ascending: false }).limit(300),
       sb.from('cuentas').select('id,banco,sociedad,nro_cuenta,descripcion,cbu').eq('incluir', true),
       sb.from('beneficiarios').select('*').eq('activo', true).order('nombre').limit(5000),
-    ]).then((r) => { benef = (r[2] && r[2].data) || []; return r; });
+      sb.from('config_app').select('valor').eq('clave', 'transf_terceros').maybeSingle(),
+    ]).then((r) => { benef = (r[2] && r[2].data) || []; terceros = !!(r[3] && r[3].data && r[3].data.valor === 'si'); if (!terceros && tipo === 'terceros') tipo = 'grupo'; return r; });
     if (a.error) throw new Error(a.error.message);
     filas = a.data || []; socs = {}; ctas = (c.data || []).filter((x) => !usdCta(x));
     (c.data || []).forEach((x) => { const s = x.sociedad.replace(/\d+$/, ''); (socs[x.banco] = socs[x.banco] || new Set()).add(s); });
@@ -74,15 +76,20 @@
     const bancos = Object.keys(socs).sort((x, y) => (BANCOS_OK.includes(y) - BANCOS_OK.includes(x)) || x.localeCompare(y));
     const pend = filas.filter((f) => ['pendiente', 'error'].includes(f.estado)), curso = filas.filter((f) => ['enviar', 'cargando', 'cargada'].includes(f.estado)), hechas = filas.filter((f) => ['firmada', 'rechazada', 'anulada'].includes(f.estado));
     const totSel = pend.filter((f) => sel.has(f.id)).reduce((a, f) => a + Number(f.importe), 0);
-    const tabla = (lista, conSel) => lista.length ? `<div class="wrap"><table><thead><tr>${conSel ? (() => { const ok = lista.filter((f) => BANCOS_OK.includes(f.banco)); const todas = ok.length && ok.every((f) => sel.has(f.id));
+    const tabla = (lista, conSel) => lista.length ? `<div class="wrap"><table><thead><tr>${conSel ? (() => { const ok = lista.filter((f) => BANCOS_OK.includes(f.banco) && ((f.tipo || 'terceros') !== 'terceros' || terceros)); const todas = ok.length && ok.every((f) => sel.has(f.id));
       return `<th><label title="Seleccionar todas"><input type="checkbox" data-trall ${todas ? 'checked' : ''} aria-label="Seleccionar todas"> Todas</label></th>`; })() : ''}<th>Soc.</th><th>Destino</th><th class="num">Importe</th><th>Estado</th></tr></thead><tbody>
-      ${lista.map((f) => { const e = EST[f.estado] || ['', f.estado]; return `<tr>${conSel ? `<td><input type="checkbox" data-trsel="${f.id}" ${sel.has(f.id) ? 'checked' : ''} ${BANCOS_OK.includes(f.banco) ? '' : 'disabled title="El robot todavía no carga en este banco"'}></td>` : ''}
+      ${lista.map((f) => { const e = EST[f.estado] || ['', f.estado]; return `<tr>${conSel ? `<td><input type="checkbox" data-trsel="${f.id}" ${sel.has(f.id) ? 'checked' : ''} ${!BANCOS_OK.includes(f.banco) ? 'disabled title="El robot todavía no carga en este banco"' : ((f.tipo || 'terceros') === 'terceros' && !terceros) ? 'disabled title="A terceros: deshabilitado (lo habilita Silvestrini)"' : ''}></td>` : ''}
         <td><b>${esc(f.soc)}</b><small class="d">${esc(f.banco)}</small></td>
         <td>${f.tipo && f.tipo !== 'terceros' ? `<small class="d" style="color:var(--acc,#3ec7f4)">${esc(TIPOS[f.tipo] || f.tipo)}</small>` : ''}${esc(f.titular || '')}<small class="d">${esc(f.destino)} · CUIT ${esc(f.cuit_destino || '—')}</small>${f.concepto || f.referencia ? `<small class="d">${esc([f.concepto, f.referencia].filter(Boolean).join(' · '))}</small>` : ''}</td>
         <td class="num">$ ${M(f.importe)}</td>
         <td><span class="${e[0]}">${e[1]}</span>${f.nro_operacion ? `<small class="d">op. ${esc(f.nro_operacion)}</small>` : ''}${f.detalle ? `<small class="d">${esc(f.detalle)}</small>` : ''}<small class="d">${esc(String(f.creado_por || '').split('@')[0])} ${new Date(f.creado).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</small></td></tr>`; }).join('')}
       </tbody></table></div>` : '<p class="d" style="color:var(--mut)">No hay.</p>';
-    const tabs = `<div class="fl-tabs" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${Object.entries(TIPOS).map(([k, v]) => `<button class="chip2" data-trtipo="${k}" aria-pressed="${tipo === k}" style="${tipo === k ? 'background:#12384d;color:#fff' : ''}">${v}</button>`).join('')}</div>`;
+    const soySil = String(T.usuario() || '').toLowerCase() === SILVESTRINI;
+    const tabs = `<div class="fl-tabs" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;align-items:center">${Object.entries(TIPOS).map(([k, v]) => {
+        const off = k === 'terceros' && !terceros;
+        return `<button class="chip2" data-trtipo="${k}" ${off ? 'disabled title="Deshabilitado: lo habilita Silvestrini"' : ''} aria-pressed="${tipo === k}" style="${tipo === k ? 'background:#12384d;color:#fff' : ''}${off ? ';opacity:.45' : ''}">${v}${off ? ' 🔒' : ''}</button>`; }).join('')}
+      ${soySil ? `<button class="btn sec" data-trterc="${terceros ? 'no' : 'si'}" style="margin-left:auto">${terceros ? 'Deshabilitar transferencias a terceros' : 'Habilitar transferencias a terceros'}</button>`
+        : (!terceros ? '<small style="color:var(--mut);margin-left:6px">A terceros: deshabilitado (lo habilita Silvestrini)</small>' : '')}</div>`;
     const campoDestino = tipo === 'terceros' ? `
         <label style="grid-column:1/-1">Beneficiario (de la agenda)<input name="nombre" list="trBenef" placeholder="Escribí nombre o CUIT y elegí"><datalist id="trBenef">${benef.map((b) => `<option value="${esc(b.nombre)} · ${esc(b.cuit || '')}">${esc(b.destino)}</option>`).join('')}</datalist></label>
         <label>CBU o alias destino<input name="destino" inputmode="text" placeholder="22 dígitos o alias"></label>
@@ -189,7 +196,7 @@
   document.addEventListener('change', (e) => {
     // 23/12 Carla: tildar / destildar todas las que se pueden cargar
     if (e.target.closest('[data-trall]')) {
-      const ok = filas.filter((f) => ['pendiente', 'error'].includes(f.estado) && BANCOS_OK.includes(f.banco));
+      const ok = filas.filter((f) => ['pendiente', 'error'].includes(f.estado) && BANCOS_OK.includes(f.banco) && ((f.tipo || 'terceros') !== 'terceros' || terceros));
       if (e.target.checked) ok.forEach((f) => sel.add(f.id)); else ok.forEach((f) => sel.delete(f.id));
       pintar(); return;
     }
@@ -199,7 +206,11 @@
   document.addEventListener('click', async (e) => {
     const bj = e.target.closest('[data-trbaja]');
     if (bj) { if (!confirm('¿Quitar este beneficiario de la agenda?')) return; const { error } = await sb.rpc('benef_baja', { p_id: Number(bj.dataset.trbaja) }); if (error) alert(error.message); else pintar(); return; }
-    const tt = e.target.closest('[data-trtipo]'); if (tt) { tipo = tt.dataset.trtipo; pintar(); return; }
+    const tc = e.target.closest('[data-trterc]');
+    if (tc) { const si = tc.dataset.trterc === 'si';
+      if (!confirm(si ? '¿Habilitar transferencias a TERCEROS desde la app?' : '¿Deshabilitar transferencias a terceros?')) return;
+      const { error } = await sb.rpc('transf_terceros_cambiar', { p_si: si }); if (error) { alert(error.message); return; } pintar(); return; }
+    const tt = e.target.closest('[data-trtipo]'); if (tt) { if (tt.disabled) return; tipo = tt.dataset.trtipo; pintar(); return; }
     const b = e.target.closest('[data-tr]'); if (!b) return;
     const a = b.dataset.tr;
     if (a === 'agregar') {
