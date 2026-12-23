@@ -38,9 +38,10 @@
     if (!f.soc) e.push('falta sociedad');
     if (!f.banco) e.push('falta banco');
     const d = String(f.destino || '').replace(/\s/g, '');
-    if (!(cbuOk(d) || aliasOk(d))) e.push(/^\d{22}$/.test(d) ? 'CBU con dígito verificador mal' : 'CBU/alias inválido');
+    const enAgenda = benef.some((b) => b.destino.replace(/\s/g, '') === d); // ya guardado como beneficiario en el banco
+    if (!(cbuOk(d) || aliasOk(d) || (enAgenda && /^CREDICOOP/.test(d)))) e.push(/^\d{22}$/.test(d) ? 'CBU con dígito verificador mal' : 'CBU/alias inválido');
     const c = String(f.cuit || '').replace(/\D/g, '');
-    if (!cuitOk(c)) e.push('CUIT inválido (se usa para controlar el titular)');
+    if (c ? !cuitOk(c) : !enAgenda) e.push('CUIT inválido (se usa para controlar el titular)');
     if (!(num(f.importe) > 0)) e.push('importe inválido');
     return e;
   }
