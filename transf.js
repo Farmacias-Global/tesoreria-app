@@ -8,7 +8,7 @@
   const BANCOS_OK = ['Credicoop']; // bancos donde el robot ya sabe cargar
   const EST = { pendiente: ['', 'En la app'], enviar: ['amb', 'Enviada al robot…'], cargando: ['amb', 'Cargando en el banco…'], cargada: ['ok', 'Cargada (falta firma)'],
     firmada: ['ok', '✓ Firmada'], rechazada: ['mal', '✗ Rechazada'], error: ['mal', 'Error'], anulada: ['', 'Anulada'] };
-  let filas = [], socs = {}, sel = new Set();
+  let filas = [], socs = {}, sel = new Set(), benef = [];
 
   const css = document.createElement('style');
   css.textContent = `#transf .tr-f{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:8px}
@@ -50,7 +50,8 @@
     const [a, c] = await Promise.all([
       sb.from('transf').select('*').or(`estado.in.(pendiente,enviar,cargando,cargada,error),creado.gte.${desde}`).order('id', { ascending: false }).limit(300),
       sb.from('cuentas').select('banco,sociedad').eq('incluir', true),
-    ]);
+      sb.from('beneficiarios').select('*').eq('activo', true).order('nombre').limit(5000),
+    ]).then((r) => { benef = (r[2] && r[2].data) || []; return r; });
     if (a.error) throw new Error(a.error.message);
     filas = a.data || []; socs = {};
     (c.data || []).forEach((x) => { const s = x.sociedad.replace(/\d+$/, ''); (socs[x.banco] = socs[x.banco] || new Set()).add(s); });
@@ -74,6 +75,7 @@
       <form id="trForm" class="tr-f" autocomplete="off">
         <label>Banco<select name="banco">${bancos.map((b) => `<option ${b === 'Credicoop' ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select></label>
         <label>Sociedad (origen)<select name="soc"></select></label>
+        <label style="grid-column:1/-1">Beneficiario (de la agenda)<input name="nombre" list="trBenef" placeholder="Escribí nombre o CUIT y elegí"><datalist id="trBenef">${benef.map((b) => `<option value="${esc(b.nombre)} · ${esc(b.cuit || '')}">${esc(b.destino)}</option>`).join('')}</datalist></label>
         <label>CBU o alias destino<input name="destino" inputmode="text" placeholder="22 dígitos o alias"></label>
         <label>CUIT del destinatario<input name="cuit" inputmode="numeric" placeholder="11 dígitos"></label>
         <label>Importe<input name="importe" inputmode="decimal" placeholder="1.234.567,89"></label>
@@ -81,7 +83,11 @@
         <label>Referencia<input name="referencia" placeholder="opcional"></label>
       </form>
       <div class="ops"><button class="btn pri" data-tr="agregar">Agregar</button><button class="btn sec" data-tr="excel">Subir Excel</button>
-        <small style="color:var(--mut)">Excel: columnas Sociedad, Banco, CBU (o Alias), CUIT, Importe, Concepto, Referencia.</small></div></div>
+        <small style="color:var(--mut)">Excel: columnas Sociedad, Banco, Beneficiario (de la agenda) o CBU/Alias + CUIT, Importe, Concepto, Referencia.</small></div></div>
+      <div class="mn-card"><details><summary class="mn-l" style="cursor:pointer">Beneficiarios (${benef.length}) — agenda</summary>
+        <div class="ops"><button class="btn sec" data-tr="benefxls">Subir lista (Excel)</button><input id="trBusca" placeholder="Buscar…" style="background:#07131d;color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px;min-width:0;flex:1">
+        <small style="color:var(--mut);flex-basis:100%">Excel: columnas Nombre, CBU (o Alias), CUIT y, si querés, Concepto. Si el CBU ya está, se actualiza. Las transferencias nuevas con nombre también se guardan acá.</small></div>
+        <div class="wrap"><table><thead><tr><th>Nombre</th><th>CBU / alias</th><th>CUIT</th><th></th></tr></thead><tbody id="trBenefT">${filasBenef('')}</tbody></table></div></details></div>
       <div class="mn-card"><div class="mn-l">Para cargar en el banco (${pend.length})</div>${tabla(pend, true)}
         <div class="ops"><button class="btn pri" data-tr="enviar" ${sel.size ? '' : 'disabled'}>Cargar en el banco (${sel.size}) · $ ${M(totSel)}</button><button class="btn sec" data-tr="anular" ${sel.size ? '' : 'disabled'}>Anular</button>
         <small style="color:var(--mut)">El robot las deja cargadas SIN FIRMAR. Antes controla que el titular del CBU tenga ese CUIT; si no coincide, no la carga. Por ahora el robot carga en: ${BANCOS_OK.join(', ')}.</small></div></div>
@@ -91,13 +97,53 @@
     const fm = el.querySelector('#trForm');
     const ponerSocs = () => { const b = fm.banco.value; fm.soc.innerHTML = [...(socs[b] || [])].sort().map((s) => `<option>${esc(s)}</option>`).join(''); };
     fm.banco.onchange = ponerSocs; ponerSocs();
+    fm.nombre.addEventListener('input', () => { const b = buscarBenef(fm.nombre.value); if (!b) return;
+      fm.nombre.value = b.nombre; fm.destino.value = b.destino; fm.cuit.value = b.cuit || ''; if (b.concepto && !fm.concepto.value) fm.concepto.value = b.concepto; fm.importe.focus(); });
+    const bu = el.querySelector('#trBusca'); if (bu) bu.oninput = () => { el.querySelector('#trBenefT').innerHTML = filasBenef(bu.value); };
+  }
+
+  // beneficiario elegido de la lista ("Nombre · CUIT") o escrito igual que en la agenda
+  function buscarBenef(v) {
+    const t = String(v || '').trim(); if (!t) return null;
+    const m = t.match(/^(.*) · (\d*)$/);
+    if (m) return benef.find((b) => b.nombre === m[1].trim() && (b.cuit || '') === m[2]) || null;
+    const d = t.replace(/\D/g, '');
+    return benef.find((b) => b.nombre.toLowerCase() === t.toLowerCase()) || (d.length === 11 ? benef.find((b) => b.cuit === d) : null) || (d.length === 22 ? benef.find((b) => b.destino === d) : null) || null;
+  }
+  function filasBenef(q) {
+    const n = String(q || '').toLowerCase(), ls = benef.filter((b) => !n || (b.nombre + ' ' + b.destino + ' ' + (b.cuit || '') + ' ' + (b.titular_banco || '')).toLowerCase().includes(n));
+    return ls.slice(0, 200).map((b) => `<tr><td>${esc(b.nombre)}${b.titular_banco ? `<small class="d">banco: ${esc(b.titular_banco)}</small>` : ''}</td><td>${esc(b.destino)}</td><td>${esc(b.cuit || '—')}</td><td><button class="lnk" data-trbaja="${b.id}" title="Quitar de la agenda">✕</button></td></tr>`).join('')
+      + (ls.length > 200 ? `<tr><td colspan="4" style="color:var(--mut)">… y ${ls.length - 200} más (buscá para filtrar)</td></tr>` : '') || '<tr><td colspan="4" style="color:var(--mut)">Sin beneficiarios cargados.</td></tr>';
+  }
+  async function benefExcel() {
+    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.xlsx,.xls,.csv';
+    inp.onchange = async () => {
+      const f = inp.files[0]; if (!f) return;
+      const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
+      const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '', raw: false });
+      const k = (r, re) => { const c = Object.keys(r).find((x) => re.test(x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim())); return c ? r[c] : ''; };
+      const lista = rows.map((r) => ({ nombre: String(k(r, /^(nombre|beneficiario|razon|proveedor|titular)/)).trim(), destino: String(k(r, /cbu|alias|destino|cuenta/)).replace(/\s|-/g, ''), cuit: String(k(r, /cuit|cuil/)).replace(/\D/g, ''), concepto: String(k(r, /concepto/)).trim() }))
+        .filter((r) => r.nombre || r.destino);
+      const malas = lista.map((r, i) => ({ i, e: [!r.nombre && 'falta nombre', !(cbuOk(r.destino) || aliasOk(r.destino)) && 'CBU/alias inválido', r.cuit && !cuitOk(r.cuit) && 'CUIT inválido'].filter(Boolean) })).filter((x) => x.e.length);
+      const buenas = lista.filter((r, i) => !malas.some((m) => m.i === i));
+      if (!buenas.length) { alert('No encontré beneficiarios válidos. Columnas: Nombre, CBU (o Alias), CUIT.' + (malas.length ? '\n' + malas.slice(0, 10).map((x) => `fila ${x.i + 2}: ${x.e.join(', ')}`).join('\n') : '')); return; }
+      if (!confirm(`${buenas.length} beneficiarios para guardar` + (malas.length ? `\n${malas.length} con errores NO se guardan:\n` + malas.slice(0, 10).map((x) => `fila ${x.i + 2} (${lista[x.i].nombre || lista[x.i].destino}): ${x.e.join(', ')}`).join('\n') : '') + '\n\n¿Sigo?')) return;
+      const { data, error } = await sb.rpc('benef_guardar', { p_filas: buenas });
+      if (error) { alert('No se pudo: ' + error.message); return; }
+      alert(`Listo: ${data} beneficiarios guardados.`); pintar();
+    };
+    inp.click();
   }
 
   async function guardar(lista) {
+    lista.forEach((f) => { if (!f.destino) { const b = buscarBenef(f.nombre) || (f.cuit ? buscarBenef(String(f.cuit).replace(/\D/g, '')) : null); if (b) { f.destino = b.destino; f.cuit = f.cuit || b.cuit; f.concepto = f.concepto || b.concepto; } } });
     const malas = lista.map((f, i) => ({ i, e: validar(f) })).filter((x) => x.e.length);
     if (malas.length) { alert('Revisá:\n' + malas.slice(0, 15).map((x) => `renglón ${x.i + 1}: ${x.e.join(', ')}`).join('\n')); return false; }
     const { error } = await sb.rpc('transf_guardar', { p_filas: lista.map((f) => ({ ...f, destino: String(f.destino).replace(/\s/g, ''), cuit: String(f.cuit).replace(/\D/g, ''), importe: num(f.importe) })) });
     if (error) { alert('No se pudo guardar: ' + error.message); return false; }
+    // las que tienen nombre y no están en la agenda, se suman
+    const nuevos = lista.filter((f) => f.nombre && !/ · /.test(f.nombre) && !benef.some((b) => b.destino === String(f.destino).replace(/\s/g, ''))).map((f) => ({ nombre: f.nombre, destino: f.destino, cuit: f.cuit, concepto: f.concepto }));
+    if (nuevos.length) await sb.rpc('benef_guardar', { p_filas: nuevos });
     return true;
   }
 
@@ -108,9 +154,9 @@
       const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
       const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
       const k = (r, re) => { const c = Object.keys(r).find((x) => re.test(x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim())); return c ? r[c] : ''; };
-      const lista = rows.map((r) => ({ soc: String(k(r, /^(soc|sociedad|empresa)/)).trim().toUpperCase(), banco: String(k(r, /^banco/) || 'Credicoop').trim(),
+      const lista = rows.map((r) => ({ nombre: String(k(r, /^(beneficiario|nombre|proveedor)/)).trim(), soc: String(k(r, /^(soc|sociedad|empresa)/)).trim().toUpperCase(), banco: String(k(r, /^banco/) || 'Credicoop').trim(),
         destino: String(k(r, /cbu|alias|destino/)).trim(), cuit: String(k(r, /cuit/)), importe: k(r, /importe|monto/), concepto: String(k(r, /concepto/)).trim(), referencia: String(k(r, /referencia|detalle|obs/)).trim() }))
-        .filter((r) => r.destino || r.importe);
+        .filter((r) => r.destino || r.nombre || r.importe);
       if (!lista.length) { alert('No encontré transferencias en el archivo.'); return; }
       const bn = (b) => Object.keys(socs).find((x) => x.toLowerCase() === b.toLowerCase()) || b;
       lista.forEach((r) => { r.banco = bn(r.banco); });
@@ -125,10 +171,13 @@
     const id = Number(c.dataset.trsel); c.checked ? sel.add(id) : sel.delete(id); pintar();
   });
   document.addEventListener('click', async (e) => {
+    const bj = e.target.closest('[data-trbaja]');
+    if (bj) { if (!confirm('¿Quitar este beneficiario de la agenda?')) return; const { error } = await sb.rpc('benef_baja', { p_id: Number(bj.dataset.trbaja) }); if (error) alert(error.message); else pintar(); return; }
     const b = e.target.closest('[data-tr]'); if (!b) return;
     const a = b.dataset.tr;
     if (a === 'agregar') { const fm = $('trForm'); const f = Object.fromEntries(new FormData(fm)); if (await guardar([f])) pintar(); }
     else if (a === 'excel') excel();
+    else if (a === 'benefxls') benefExcel();
     else if (a === 'anular' || a === 'enviar') {
       const ids = [...sel]; const ls = filas.filter((f) => ids.includes(f.id));
       const txt = a === 'enviar' ? `Cargar en el banco SIN FIRMAR ${ls.length} transferencia(s) por $ ${M(ls.reduce((s, f) => s + Number(f.importe), 0))}?` : `¿Anular ${ls.length} transferencia(s)?`;
