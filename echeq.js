@@ -199,41 +199,63 @@
     }
     return guardarOP(f.name, out);
   }
-  // 23/12 Carla: autorizar un ECHEQ suelto sin OP (solo ella; la base lo controla). Queda en la OP "SIN OP — motivo".
+  // 23/12 Carla: ECHEQ individual con chequera, SIN OP y sin archivo de Ailin. Solo ella (la base lo controla).
+  // La app arma el archivo de importación de Credicoop (mismo formato de 12 columnas) y el robot lo carga SIN firmar; firma Silvestrini.
+  const limpio = (t, n) => String(t || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Z0-9.]/g, '').slice(0, n);
   async function sinOp() {
     document.getElementById('eqSinOp')?.remove();
     const ult = {}; try { const r = await sb.rpc('echeq_ult_nro'); (r.data || []).forEach((x) => { ult[x.soc] = Number(x.nro); }); } catch (e) { /* sin sugerencia */ }
+    let agenda = []; try { const r = await sb.from('beneficiarios').select('nombre,cuit,titular_banco').not('cuit', 'is', null); agenda = r.data || []; } catch (e) { /* */ }
     const sig = (s) => ult[s] ? String(ult[s] + 1) : '';
+    const txtUlt = (s) => ult[s] ? 'sigue al último usado: ' + ult[s] : 'sin número anterior registrado: ponelo a mano';
     const socs = [...new Set(Object.values(SOC))].sort();
     const d = document.createElement('div'); d.id = 'eqSinOp'; d.className = 'mn-card';
-    d.innerHTML = `<div class="mn-l">Autorizar un cheque sin OP · día ${dd(fecha)}</div>
-      <form class="tr-f" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px">
+    d.innerHTML = `<div class="mn-l">ECHEQ individual sin OP · lo cargás vos, firma Silvestrini</div>
+      <form style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px">
         <label>Sociedad que emite<select name="soc">${socs.map((x) => `<option>${x}</option>`).join('')}</select></label>
+        <label>Nro. de cheque<input name="nro" inputmode="numeric" value="${sig(socs[0])}"><small class="d" id="eqSoUlt">${txtUlt(socs[0])}</small></label>
         <label>CUIT beneficiario<input name="ben" inputmode="numeric" placeholder="11 dígitos"></label>
+        <label>Nombre beneficiario<input name="nom" placeholder="como figura en ARCA"></label>
         <label>Importe<input name="imp" inputmode="decimal" placeholder="1.234.567,89"></label>
         <label>Fecha de pago<input name="fp" type="date" value="${fecha}"></label>
-        <label>Nro. de cheque<input name="nro" inputmode="numeric" value="${sig(socs[0])}"><small class="d" id="eqSoUlt">${ult[socs[0]] ? 'sigue al último usado: ' + ult[socs[0]] : 'sin número anterior registrado'}</small></label>
-        <label style="grid-column:1/-1">Motivo<input name="mot" placeholder="Por qué va sin OP" maxlength="120"></label>
+        <label>Concepto<select name="con"><option value="FAC">FAC · factura</option><option value="VAR">VAR · varios</option></select></label>
+        <label>Mail beneficiario (opcional)<input name="mail" type="email"></label>
+        <label style="grid-column:1/-1">Motivo<input name="mot" placeholder="Por qué va sin OP / referencia del pago" maxlength="120"></label>
       </form>
-      <div class="eq-ops"><button class="btn pri" data-eqso="ok">Autorizar</button><button class="btn sec" data-eqso="no">Cancelar</button></div>`;
+      <div class="eq-ops"><button class="btn pri" data-eqso="ok">Cargar en Credicoop (sin firmar)</button><button class="btn sec" data-eqso="no">Cancelar</button></div>`;
     $('echeq').prepend(d);
-    d.querySelector('[name=soc]').addEventListener('change', (ev) => {
-      const so = ev.target.value; d.querySelector('[name=nro]').value = sig(so);
-      d.querySelector('#eqSoUlt').textContent = ult[so] ? 'sigue al último usado: ' + ult[so] : 'sin número anterior registrado';
+    const campo = (n) => d.querySelector(`[name=${n}]`);
+    campo('soc').addEventListener('change', (ev) => { campo('nro').value = sig(ev.target.value); d.querySelector('#eqSoUlt').textContent = txtUlt(ev.target.value); });
+    campo('ben').addEventListener('change', () => {
+      const c = digitos(campo('ben').value), b = agenda.find((x) => digitos(x.cuit) === c);
+      if (b && !campo('nom').value) campo('nom').value = b.titular_banco || b.nombre || '';
     });
     d.addEventListener('click', async (ev) => {
       const b = ev.target.closest('[data-eqso]'); if (!b) return;
       if (b.dataset.eqso === 'no') { d.remove(); return; }
       const f = Object.fromEntries(new FormData(d.querySelector('form')));
-      const imp = num(f.imp), ben = digitos(f.ben);
+      const imp = Math.round(num(f.imp) * 100) / 100, ben = digitos(f.ben), nro = digitos(f.nro), nom = limpio(f.nom, 50);
       if (!(imp > 0)) { alert('Importe inválido'); return; }
+      if (nro.length < 6) { alert('Falta el número de cheque'); return; }
       if (ben.length !== 11) { alert('El CUIT del beneficiario tiene que tener 11 números'); return; }
+      if (!nom) { alert('Falta el nombre del beneficiario'); return; }
+      if (!f.fp) { alert('Falta la fecha de pago'); return; }
       if (!String(f.mot || '').trim()) { alert('Poné el motivo'); return; }
+      if (!confirm(`Se carga en Credicoop SIN firmar:\n${f.soc} · cheque ${nro}\na ${nom} (${ben})\npor $ ${M(imp)}, pago ${dd(f.fp)}\n\nDespués lo firma Silvestrini. ¿Seguir?`)) return;
+      // archivo de importación Credicoop (12 columnas, igual al de Ailin)
+      const [y, m, dia] = f.fp.split('-').map(Number), serial = (Date.UTC(y, m - 1, dia) - Date.UTC(1899, 11, 30)) / 864e5;
+      const ws = XLSX.utils.aoa_to_sheet([['numEcheq', 'beneficiario', 'tipoCuiCdi', 'nroCuiCdi', 'importe', 'fechaPago', 'concepto', 'motivoPago', 'tipoCheque', 'caracter', 'modo', 'mail'],
+        [Number(nro), nom, 'CUIT', Number(ben), imp, serial, f.con, limpio('PAG' + f.mot, 60), 'ECHD', 1, 1, String(f.mail || '').trim()]]);
+      ws.F2.z = 'dd/mm/yyyy';
+      const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Hoja1');
+      const b64 = XLSX.write(wb, { bookType: 'biff8', type: 'base64' });
       const cuit = Object.keys(SOC).find((c) => SOC[c] === f.soc) || '';
-      if (!confirm(`Autorizar SIN OP: ${f.soc} → CUIT ${ben} por ${M(imp)}, pago ${dd(f.fp)}?`)) return;
-      const { error } = await sb.rpc('echeq_sin_op', { p_fecha_op: fecha, p_soc: f.soc, p_sociedad: f.soc, p_cuit: cuit, p_importe: imp, p_fecha_pago: f.fp, p_beneficiario: ben, p_nro: f.nro || '', p_motivo: f.mot });
-      if (error) { alert('No se pudo: ' + error.message); return; }
-      d.remove(); T.aviso(`Cheque sin OP autorizado: ${f.soc} por ${M(imp)}.`); pintar();
+      b.disabled = true;
+      const { error } = await sb.rpc('echeq_individual', { p_fecha_op: fecha, p_soc: f.soc, p_cuit_soc: cuit, p_nro: nro, p_benef: nom, p_benef_cuit: ben, p_importe: imp,
+        p_fecha_pago: f.fp, p_motivo: f.mot, p_archivo: `ECHEQ_INDIVIDUAL_${f.soc}_${nro}.xls`, p_contenido: b64 });
+      if (error) { alert('No se pudo: ' + error.message); b.disabled = false; return; }
+      d.remove(); T.aviso(`ECHEQ ${nro} de ${f.soc} por ${M(imp)}: el robot lo carga en Credicoop sin firmar.`);
+      T.actualizar('ECHEQ'); pintar();
     });
   }
   async function guardarOP(nombre, out) {
@@ -410,7 +432,7 @@
     el.innerHTML = firma + `<div class="mn-card"><div class="mn-l">ECHEQ a emitir en Credicoop</div>
       <div class="eq-ops"><label>Día de la OP <input type="date" id="eqFecha" value="${fecha}"></label>
         ${esAdmin ? '<button class="btn pri" data-eq="op">Subir OP (autorizado)</button>' : ''}
-        ${String(T.usuario() || '').toLowerCase() === 'cmarchant@farmaquen.com.ar' ? '<button class="btn sec" data-eq="sinop">Autorizar un cheque sin OP</button>' : ''}
+        ${String(T.usuario() || '').toLowerCase() === 'cmarchant@farmaquen.com.ar' ? '<button class="btn sec" data-eq="sinop">ECHEQ individual sin OP</button>' : ''}
         <button class="btn sec" data-eq="arch">Subir archivos ECHEQ</button>
         <button class="btn pri" data-eq="enviar" ${listos.length ? '' : 'disabled'}>Cargar en Credicoop (${listos.length})</button></div>
       <div class="mn-grid g3"><div><small>Autorizado pendiente</small><b class="num">${M(totA)}</b></div><div><small>En archivos pendientes</small><b class="num">${M(totP)}</b></div>
