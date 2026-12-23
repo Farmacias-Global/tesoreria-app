@@ -13,7 +13,7 @@
   // 17/12 Carla: en el nombre del archivo los nombres compuestos van con una sola palabra (BEAUTY, PILL, GLOBAL...) o con la sigla
   const ALIAS_ARCH = { ...NOMBRE, BEAUTY: 'BP', PILL: 'PB', PILLBOX: 'PB', GLOBAL: 'GB', REMEDY: 'RH', BOSCO: 'DB', HEALTHY: 'HB', SOLUTION: 'PS', ...Object.fromEntries(Object.values(NOMBRE).map((c) => [c, c])) };
   const hoy = () => T.isoDia(new Date());
-  let fecha = hoy(), datos = { aut: [], arch: [] }, esAdmin = false;
+  let fecha = hoy(), datos = { aut: [], arch: [] }, esAdmin = false, miMail = '';
   const css = document.createElement('style');
   css.textContent = `#echeq .eq-t{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}
   #echeq .eq-t th,#echeq .eq-t td{padding:7px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
@@ -47,6 +47,7 @@
     ]);
     if (a.error || b.error) throw new Error((a.error || b.error).message);
     datos = { aut: a.data || [], arch: (ant.data || []).filter((x) => x.autorizado).concat(b.data || []) }; esAdmin = !!adm.data;
+    try { const ss = await sb.auth.getSession(); miMail = String((ss.data.session && ss.data.session.user.email) || T.usuario() || '').toLowerCase(); } catch (e) { miMail = String(T.usuario() || '').toLowerCase(); }
   }
 
   // ---- 1) OP autorizada. 16/12: puede haber varias OP por día (Del Sud, Farmaquen...): una OP con el mismo nombre de archivo reemplaza
@@ -432,7 +433,7 @@
     el.innerHTML = firma + `<div class="mn-card"><div class="mn-l">ECHEQ a emitir en Credicoop</div>
       <div class="eq-ops"><label>Día de la OP <input type="date" id="eqFecha" value="${fecha}"></label>
         ${esAdmin ? '<button class="btn pri" data-eq="op">Subir OP (autorizado)</button>' : ''}
-        ${String(T.usuario() || '').toLowerCase() === 'cmarchant@farmaquen.com.ar' ? '<button class="btn sec" data-eq="sinop">ECHEQ individual sin OP</button><span id="eqAvAil"></span>' : ''}
+        ${miMail === 'cmarchant@farmaquen.com.ar' ? '<button class="btn sec" data-eq="sinop">ECHEQ individual sin OP</button><span id="eqAvAil"></span>' : ''}
         <button class="btn sec" data-eq="arch">Subir archivos ECHEQ</button>
         <button class="btn pri" data-eq="enviar" ${listos.length ? '' : 'disabled'}>Cargar en Credicoop (${listos.length})</button></div>
       <div class="mn-grid g3"><div><small>Autorizado pendiente</small><b class="num">${M(totA)}</b></div><div><small>En archivos pendientes</small><b class="num">${M(totP)}</b></div>
