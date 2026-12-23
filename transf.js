@@ -5,7 +5,7 @@
   const T = window.TES; if (!T) return;
   const sb = T.sb, $ = T.$, esc = T.esc;
   const M = (n) => Number(n || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  const BANCOS_OK = ['Credicoop', 'Galicia', 'BPN', 'Macro']; // bancos donde el robot ya sabe cargar
+  const BANCOS_OK = ['Credicoop', 'Galicia', 'Macro']; // 23/12: BPN no acepta el Confirmar desde el robot (no se fuerza) // bancos donde el robot ya sabe cargar
   const EST = { pendiente: ['', 'En la app'], enviar: ['amb', 'Enviada al robot…'], cargando: ['amb', 'Cargando en el banco…'], cargada: ['ok', 'Cargada (falta firma)'],
     firmada: ['ok', '✓ Firmada'], rechazada: ['mal', '✗ Rechazada'], error: ['mal', 'Error'], anulada: ['', 'Anulada'] };
   let filas = [], socs = {}, sel = new Set(), benef = [], ctas = [], tipo = null, terceros = false; // 23/12 Carla: terceros deshabilitado hasta que lo habilite Silvestrini
