@@ -496,13 +496,13 @@
   let sinAviso = [];
   async function avisoAilin() {
     const el = document.getElementById('eqAvAil'); if (!el) return;
-    const r = await sb.from('echeq_arch').select('id,soc,filas,estado,autorizado,actualizado').like('archivo', 'ECHEQ_INDIVIDUAL_%').in('estado', ['cargado', 'firmado']).is('aviso_ailin', null).order('id');
+    const r = await sb.from('echeq_arch').select('id,soc,filas,estado,autorizado,actualizado').like('archivo', 'ECHEQ_INDIVIDUAL_%').in('estado', ['cargado', 'firmado', 'retenido']).is('aviso_ailin', null).order('id');
     sinAviso = r.data || [];
     el.innerHTML = sinAviso.length ? ` <button class="btn pri" data-eq="avisoail">Avisar a Ailin (${sinAviso.length} sin OP)</button>` : '';
   }
   function textoAilin() {
     const l = sinAviso.map((a) => { const f = a.filas[0] || {}, mot = String(((a.autorizado || [])[0] || {}).op || '').replace(/^SIN OP — /, '');
-      return `• ${a.soc} · ECHEQ ${f.nro} · ${f.benef} (CUIT ${f.benef_cuit}) · $ ${M(f.importe)} · pago ${dd(f.fecha_pago)} · ${a.estado === 'firmado' ? 'firmado' : 'a firmar'}${mot ? ' · ' + mot : ''}`; });
+      return `• ${a.soc} · ECHEQ ${f.nro} · ${f.benef} (CUIT ${f.benef_cuit}) · $ ${M(f.importe)} · pago ${dd(f.fecha_pago)} · ${a.estado === 'firmado' ? 'firmado' : a.estado === 'retenido' ? 'retenido en Credicoop' : 'a firmar'}${mot ? ' · ' + mot : ''}`; });
     const tot = sinAviso.reduce((s, a) => s + Number((a.filas[0] || {}).importe || 0), 0);
     return `Hola Ailin! Emití estos ECHEQ sin OP desde la app, para que hagas las registraciones:\n${l.join('\n')}\nTotal: $ ${M(tot)}\nGracias!`;
   }
