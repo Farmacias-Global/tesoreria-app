@@ -199,6 +199,37 @@
     }
     return guardarOP(f.name, out);
   }
+  // 23/12 Carla: autorizar un ECHEQ suelto sin OP (solo ella; la base lo controla). Queda en la OP "SIN OP — motivo".
+  function sinOp() {
+    document.getElementById('eqSinOp')?.remove();
+    const socs = [...new Set(Object.values(SOC))].sort();
+    const d = document.createElement('div'); d.id = 'eqSinOp'; d.className = 'mn-card';
+    d.innerHTML = `<div class="mn-l">Autorizar un cheque sin OP · día ${dd(fecha)}</div>
+      <form class="tr-f" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px">
+        <label>Sociedad que emite<select name="soc">${socs.map((x) => `<option>${x}</option>`).join('')}</select></label>
+        <label>CUIT beneficiario<input name="ben" inputmode="numeric" placeholder="11 dígitos"></label>
+        <label>Importe<input name="imp" inputmode="decimal" placeholder="1.234.567,89"></label>
+        <label>Fecha de pago<input name="fp" type="date" value="${fecha}"></label>
+        <label>Nro. (opcional)<input name="nro"></label>
+        <label style="grid-column:1/-1">Motivo<input name="mot" placeholder="Por qué va sin OP" maxlength="120"></label>
+      </form>
+      <div class="eq-ops"><button class="btn pri" data-eqso="ok">Autorizar</button><button class="btn sec" data-eqso="no">Cancelar</button></div>`;
+    $('echeq').prepend(d);
+    d.addEventListener('click', async (ev) => {
+      const b = ev.target.closest('[data-eqso]'); if (!b) return;
+      if (b.dataset.eqso === 'no') { d.remove(); return; }
+      const f = Object.fromEntries(new FormData(d.querySelector('form')));
+      const imp = num(f.imp), ben = digitos(f.ben);
+      if (!(imp > 0)) { alert('Importe inválido'); return; }
+      if (ben.length !== 11) { alert('El CUIT del beneficiario tiene que tener 11 números'); return; }
+      if (!String(f.mot || '').trim()) { alert('Poné el motivo'); return; }
+      const cuit = Object.keys(SOC).find((c) => SOC[c] === f.soc) || '';
+      if (!confirm(`Autorizar SIN OP: ${f.soc} → CUIT ${ben} por ${M(imp)}, pago ${dd(f.fp)}?`)) return;
+      const { error } = await sb.rpc('echeq_sin_op', { p_fecha_op: fecha, p_soc: f.soc, p_sociedad: f.soc, p_cuit: cuit, p_importe: imp, p_fecha_pago: f.fp, p_beneficiario: ben, p_nro: f.nro || '', p_motivo: f.mot });
+      if (error) { alert('No se pudo: ' + error.message); return; }
+      d.remove(); T.aviso(`Cheque sin OP autorizado: ${f.soc} por ${M(imp)}.`); pintar();
+    });
+  }
   async function guardarOP(nombre, out) {
     const misma = datos.aut.filter((a) => a.op === nombre && !a.arch_id);
     if (misma.length && !confirm(`Ya subiste "${nombre}" para el ${dd(fecha)}. ¿Reemplazar sus ${misma.length} renglones pendientes?`)) return;
@@ -373,6 +404,7 @@
     el.innerHTML = firma + `<div class="mn-card"><div class="mn-l">ECHEQ a emitir en Credicoop</div>
       <div class="eq-ops"><label>Día de la OP <input type="date" id="eqFecha" value="${fecha}"></label>
         ${esAdmin ? '<button class="btn pri" data-eq="op">Subir OP (autorizado)</button>' : ''}
+        ${String(T.usuario() || '').toLowerCase() === 'cmarchant@farmaquen.com.ar' ? '<button class="btn sec" data-eq="sinop">Autorizar un cheque sin OP</button>' : ''}
         <button class="btn sec" data-eq="arch">Subir archivos ECHEQ</button>
         <button class="btn pri" data-eq="enviar" ${listos.length ? '' : 'disabled'}>Cargar en Credicoop (${listos.length})</button></div>
       <div class="mn-grid g3"><div><small>Autorizado pendiente</small><b class="num">${M(totA)}</b></div><div><small>En archivos pendientes</small><b class="num">${M(totP)}</b></div>
@@ -391,6 +423,7 @@
     const b = e.target.closest('[data-eq]'); if (!b || !$('echeq') || $('echeq').hidden) return;
     const k = b.dataset.eq;
     if (k === 'op') $('eqOP').click();
+    else if (k === 'sinop') sinOp();
     if (k === 'arch') $('eqArch').click();
     if (k === 'estado') { T.actualizar('ECHEQ firma'); return; }
     if (k === 'enviar') {
