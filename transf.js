@@ -27,6 +27,7 @@
   #transf th{color:var(--mut);font-size:12px}#transf .num{text-align:right;white-space:nowrap}#transf small.d{display:block;color:var(--mut)}
   #transf .ok{color:var(--pos)}#transf .mal{color:var(--neg)}#transf .amb{color:var(--amb)}#transf .ops{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center}
   #transf .wrap{overflow-x:auto}
+  #transf .tr-1l{white-space:nowrap}#transf .tr-nro{font-size:11px;color:var(--mut);margin-left:4px}
   #transf .tr-ops3{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin-top:8px}
   #transf .tr-op{padding:14px 10px;border-radius:12px;border:1px solid var(--line);background:#0f2a3b;color:var(--ink);font:inherit;font-weight:700;cursor:pointer}
   #transf .tr-op.on{background:#12384d;border-color:#3ec7f4}#transf .tr-op:disabled{opacity:.45;cursor:not-allowed}
@@ -81,6 +82,16 @@
   const abiertos = new Set(), coments = new Set();
   const QUIEN = { cmarchant: 'Carla', proveedorescyo: 'Valeria', proveedores: 'Ailin', lsilvestrini: 'Silvestrini' };
   const hm = (t) => t ? new Date(t).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+  // 23/12 Carla: bancos con 3 letras y el número de cuenta chico, todo en el mismo renglón
+  const AB = { Credicoop: 'CRE', Galicia: 'GAL', BPN: 'BPN', Macro: 'MAC', Nacion: 'NAC', 'Nación': 'NAC', Hipotecario: 'HIP', Chubut: 'CHU', Santander: 'SAN', BBVA: 'BBV', Comafi: 'COM', 'Mercado Pago': 'MP' };
+  const ab = (b) => AB[b] || String(b || '').slice(0, 3).toUpperCase();
+  const nro = (t) => `<small class="tr-nro">${esc(t)}</small>`;
+  function destTxt(f) {
+    const m = String(f.titular || '').match(/^(\w+)\s*·\s*([A-Za-zÁÉÍÓÚáéíóú ]+?)\s+([\d\/-]+)$/);
+    if (f.destino_soc && m) return `<b>${esc(m[1])}</b> · ${esc(ab(m[2].trim()))} ${nro(m[3])}`;
+    if (f.destino_soc) return `<b>${esc(f.destino_soc)}</b> ${nro(String(f.destino).replace(/^CREDICOOP/, 'CRE '))}`;
+    return `${esc(f.titular || '')} ${nro(String(f.destino).replace(/^CREDICOOP/, 'CRE '))}`;
+  }
   function burbujas(f) {
     const cs = [{ quien: QUIEN[String(f.creado_por || '').split('@')[0]] || String(f.creado_por || '').split('@')[0], cuando: f.creado, texto: `Cargó ${TIPOS[f.tipo] ? TIPOS[f.tipo].toLowerCase() : 'transferencia'}: ${f.titular || f.destino}${f.cuit_destino ? ' · CUIT ' + f.cuit_destino : ''}${f.concepto ? ' · ' + f.concepto : ''}${f.referencia ? ' · ref. ' + f.referencia : ''}` }];
     if (f.detalle) cs.push({ quien: 'Robot', cuando: f.actualizado, texto: f.detalle + (f.nro_operacion ? ` (op. ${f.nro_operacion})` : '') });
@@ -102,8 +113,8 @@
       return `<th><label title="Seleccionar todas"><input type="checkbox" data-trall ${todas ? 'checked' : ''} aria-label="Seleccionar todas"> Todas</label></th>`; })() : ''}<th>Origen</th><th>Destino</th><th class="num">Importe</th><th>Estado</th><th></th></tr></thead><tbody>
       ${lista.map((f) => { const e = EST[f.estado] || ['', f.estado]; const n = 1 + (f.detalle ? 1 : 0) + (f.comentarios || []).length;
         return `<tr>${conSel ? `<td><input type="checkbox" data-trsel="${f.id}" ${sel.has(f.id) ? 'checked' : ''} ${puede(f) ? '' : 'disabled'}></td>` : ''}
-        <td><b>${esc(f.soc)}</b> · ${esc(f.banco)}</td>
-        <td>${esc(f.destino_soc ? f.titular || f.destino_soc : (f.titular || f.destino))}</td>
+        <td class="tr-1l"><b>${esc(f.soc)}</b> · ${esc(ab(f.banco))}</td>
+        <td class="tr-1l">${destTxt(f)}</td>
         <td class="num">$ ${M(f.importe)}</td>
         <td><span class="${e[0]}">${e[1]}</span></td>
         <td><button class="lnk" data-trver="${f.id}" title="Comentarios">💬 ${n}</button></td></tr>
@@ -120,7 +131,7 @@
         <label>CUIT del destinatario<input name="cuit" inputmode="numeric" placeholder="11 dígitos (opcional si está en la agenda)"></label>`
       : `<label style="grid-column:1/-1">Cuenta destino<select name="ctadest"></select></label>`;
     const form = !tipo ? '' : `<form id="trForm" class="tr-f" autocomplete="off">
-        <label>Banco emisor<select name="banco">${bancos.map((b) => `<option ${b === 'Credicoop' ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select></label>
+        <label>Banco emisor<select name="banco">${bancos.map((b) => `<option value="${esc(b)}" ${b === 'Credicoop' ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select></label>
         <label>Sociedad (origen)<select name="soc"></select></label>
         ${campoDestino}
         <label>Importe<input name="importe" inputmode="decimal" placeholder="1.234.567,89"></label>
@@ -141,7 +152,7 @@
     const ponerDest = () => { if (!fm.ctadest) return; const so = sinNum(fm.soc.value);
       const ls = ctas.filter((c) => (tipo === 'propias' ? sinNum(c.sociedad) === so : sinNum(c.sociedad) !== so))
         .sort((x, y) => x.sociedad.localeCompare(y.sociedad) || x.banco.localeCompare(y.banco));
-      fm.ctadest.innerHTML = ls.map((c) => { const d = destCta(c); return `<option value="${c.id}" ${d ? '' : 'disabled'}>${esc(c.sociedad)} · ${esc(c.banco)} · ${esc(c.nro_cuenta)}${d ? '' : ' (falta CBU)'}</option>`; }).join('') || '<option disabled>No hay cuentas</option>'; };
+      fm.ctadest.innerHTML = ls.map((c) => { const d = destCta(c); return `<option value="${c.id}" ${d ? '' : 'disabled'}>${esc(c.sociedad)} · ${esc(ab(c.banco))} · ${esc(c.nro_cuenta)}${d ? '' : ' (falta CBU)'}</option>`; }).join('') || '<option disabled>No hay cuentas</option>'; };
     fm.soc.addEventListener('change', ponerDest);
     fm.banco.onchange = () => { ponerSocs(); ponerDest(); }; ponerSocs(); ponerDest();
     if (fm.nombre) fm.nombre.addEventListener('input', () => { const b = buscarBenef(fm.nombre.value); if (!b) return;
@@ -241,7 +252,7 @@
       const fm = $('trForm'); const f = Object.fromEntries(new FormData(fm)); f.tipo = tipo;
       if (tipo !== 'terceros') {
         const c = ctas.find((x) => String(x.id) === String(f.ctadest)); if (!c) { alert('Elegí la cuenta destino'); return; }
-        f.destino = destCta(c); f.cuit = SOC_CUIT[sinNum(c.sociedad)] || ''; f.destino_soc = c.sociedad; f.titular = `${c.sociedad} · ${c.banco} ${c.nro_cuenta}`;
+        f.destino = destCta(c); f.cuit = SOC_CUIT[sinNum(c.sociedad)] || ''; f.destino_soc = c.sociedad; f.titular = `${c.sociedad} · ${c.banco} ${(String(c.descripcion || '').match(/191-\d{3}-\d{6}\/\d/) || [c.nro_cuenta])[0]}`;
         if (!f.concepto) f.concepto = 'Varios';
         if (c.banco === f.banco && sinNum(c.sociedad) === sinNum(f.soc) && tipo === 'propias' && c.banco !== 'Credicoop') { /* propias en otro banco: va por CBU */ }
       }
