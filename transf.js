@@ -74,7 +74,8 @@
     const bancos = Object.keys(socs).sort((x, y) => (BANCOS_OK.includes(y) - BANCOS_OK.includes(x)) || x.localeCompare(y));
     const pend = filas.filter((f) => ['pendiente', 'error'].includes(f.estado)), curso = filas.filter((f) => ['enviar', 'cargando', 'cargada'].includes(f.estado)), hechas = filas.filter((f) => ['firmada', 'rechazada', 'anulada'].includes(f.estado));
     const totSel = pend.filter((f) => sel.has(f.id)).reduce((a, f) => a + Number(f.importe), 0);
-    const tabla = (lista, conSel) => lista.length ? `<div class="wrap"><table><thead><tr>${conSel ? '<th></th>' : ''}<th>Soc.</th><th>Destino</th><th class="num">Importe</th><th>Estado</th></tr></thead><tbody>
+    const tabla = (lista, conSel) => lista.length ? `<div class="wrap"><table><thead><tr>${conSel ? (() => { const ok = lista.filter((f) => BANCOS_OK.includes(f.banco)); const todas = ok.length && ok.every((f) => sel.has(f.id));
+      return `<th><label title="Seleccionar todas"><input type="checkbox" data-trall ${todas ? 'checked' : ''} aria-label="Seleccionar todas"> Todas</label></th>`; })() : ''}<th>Soc.</th><th>Destino</th><th class="num">Importe</th><th>Estado</th></tr></thead><tbody>
       ${lista.map((f) => { const e = EST[f.estado] || ['', f.estado]; return `<tr>${conSel ? `<td><input type="checkbox" data-trsel="${f.id}" ${sel.has(f.id) ? 'checked' : ''} ${BANCOS_OK.includes(f.banco) ? '' : 'disabled title="El robot todavía no carga en este banco"'}></td>` : ''}
         <td><b>${esc(f.soc)}</b><small class="d">${esc(f.banco)}</small></td>
         <td>${f.tipo && f.tipo !== 'terceros' ? `<small class="d" style="color:var(--acc,#3ec7f4)">${esc(TIPOS[f.tipo] || f.tipo)}</small>` : ''}${esc(f.titular || '')}<small class="d">${esc(f.destino)} · CUIT ${esc(f.cuit_destino || '—')}</small>${f.concepto || f.referencia ? `<small class="d">${esc([f.concepto, f.referencia].filter(Boolean).join(' · '))}</small>` : ''}</td>
@@ -186,6 +187,12 @@
   }
 
   document.addEventListener('change', (e) => {
+    // 23/12 Carla: tildar / destildar todas las que se pueden cargar
+    if (e.target.closest('[data-trall]')) {
+      const ok = filas.filter((f) => ['pendiente', 'error'].includes(f.estado) && BANCOS_OK.includes(f.banco));
+      if (e.target.checked) ok.forEach((f) => sel.add(f.id)); else ok.forEach((f) => sel.delete(f.id));
+      pintar(); return;
+    }
     const c = e.target.closest('[data-trsel]'); if (!c) return;
     const id = Number(c.dataset.trsel); c.checked ? sel.add(id) : sel.delete(id); pintar();
   });
