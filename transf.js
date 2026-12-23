@@ -8,7 +8,15 @@
   const BANCOS_OK = ['Credicoop']; // bancos donde el robot ya sabe cargar
   const EST = { pendiente: ['', 'En la app'], enviar: ['amb', 'Enviada al robot…'], cargando: ['amb', 'Cargando en el banco…'], cargada: ['ok', 'Cargada (falta firma)'],
     firmada: ['ok', '✓ Firmada'], rechazada: ['mal', '✗ Rechazada'], error: ['mal', 'Error'], anulada: ['', 'Anulada'] };
-  let filas = [], socs = {}, sel = new Set(), benef = [];
+  let filas = [], socs = {}, sel = new Set(), benef = [], ctas = [], tipo = 'terceros';
+  // 23/12 Carla: solapas — a terceros / entre cuentas del grupo / entre cuentas propias
+  const SOC_CUIT = { MT: '30564621222', RT: '30715276670', GB: '33709997489', AP: '30712129723', FQ: '30649266499', CR: '30660237751', TF: '30684496340', DB: '30714361984',
+    RH: '30714518514', BP: '30716424959', OS: '30716947676', HS: '30716957809', TR: '30716957841', PB: '33715952039', LJ: '30719477417', PS: '30719477506', HB: '33719477459', SE: '30718787382' };
+  const TIPOS = { terceros: 'A terceros', grupo: 'Entre cuentas del grupo', propias: 'Entre cuentas propias' };
+  const sinNum = (s) => String(s || '').replace(/\d+$/, '');
+  // destino de una cuenta del grupo: su CBU, o la cuenta Credicoop (se transfiere dentro del banco)
+  const destCta = (c) => c.cbu || (c.banco === 'Credicoop' ? 'CREDICOOP' + (String(c.descripcion || '').match(/191-\d{3}-\d{6}\/\d/) || [''])[0] : '');
+  const usdCta = (c) => /USD|U\$S/i.test(c.descripcion || '');
 
   const css = document.createElement('style');
   css.textContent = `#transf .tr-f{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-top:8px}
@@ -39,9 +47,10 @@
     if (!f.banco) e.push('falta banco');
     const d = String(f.destino || '').replace(/\s/g, '');
     const enAgenda = benef.some((b) => b.destino.replace(/\s/g, '') === d); // ya guardado como beneficiario en el banco
-    if (!(cbuOk(d) || aliasOk(d) || (enAgenda && /^CREDICOOP/.test(d)))) e.push(/^\d{22}$/.test(d) ? 'CBU con dígito verificador mal' : 'CBU/alias inválido');
+    const grupo = f.tipo && f.tipo !== 'terceros';
+    if (!(cbuOk(d) || aliasOk(d) || ((enAgenda || grupo) && /^CREDICOOP/.test(d)))) e.push(/^\d{22}$/.test(d) ? 'CBU con dígito verificador mal' : 'CBU/alias inválido');
     const c = String(f.cuit || '').replace(/\D/g, '');
-    if (c ? !cuitOk(c) : !enAgenda) e.push('CUIT inválido (se usa para controlar el titular)');
+    if (c ? !cuitOk(c) : !(enAgenda || grupo)) e.push('CUIT inválido (se usa para controlar el titular)');
     if (!(num(f.importe) > 0)) e.push('importe inválido');
     return e;
   }
@@ -50,11 +59,11 @@
     const desde = T.isoDia(new Date(Date.now() - 20 * 864e5));
     const [a, c] = await Promise.all([
       sb.from('transf').select('*').or(`estado.in.(pendiente,enviar,cargando,cargada,error),creado.gte.${desde}`).order('id', { ascending: false }).limit(300),
-      sb.from('cuentas').select('banco,sociedad').eq('incluir', true),
+      sb.from('cuentas').select('id,banco,sociedad,nro_cuenta,descripcion,cbu').eq('incluir', true),
       sb.from('beneficiarios').select('*').eq('activo', true).order('nombre').limit(5000),
     ]).then((r) => { benef = (r[2] && r[2].data) || []; return r; });
     if (a.error) throw new Error(a.error.message);
-    filas = a.data || []; socs = {};
+    filas = a.data || []; socs = {}; ctas = (c.data || []).filter((x) => !usdCta(x));
     (c.data || []).forEach((x) => { const s = x.sociedad.replace(/\d+$/, ''); (socs[x.banco] = socs[x.banco] || new Set()).add(s); });
   }
 
@@ -68,17 +77,21 @@
     const tabla = (lista, conSel) => lista.length ? `<div class="wrap"><table><thead><tr>${conSel ? '<th></th>' : ''}<th>Soc.</th><th>Destino</th><th class="num">Importe</th><th>Estado</th></tr></thead><tbody>
       ${lista.map((f) => { const e = EST[f.estado] || ['', f.estado]; return `<tr>${conSel ? `<td><input type="checkbox" data-trsel="${f.id}" ${sel.has(f.id) ? 'checked' : ''} ${BANCOS_OK.includes(f.banco) ? '' : 'disabled title="El robot todavía no carga en este banco"'}></td>` : ''}
         <td><b>${esc(f.soc)}</b><small class="d">${esc(f.banco)}</small></td>
-        <td>${esc(f.titular || '')}<small class="d">${esc(f.destino)} · CUIT ${esc(f.cuit_destino || '—')}</small>${f.concepto || f.referencia ? `<small class="d">${esc([f.concepto, f.referencia].filter(Boolean).join(' · '))}</small>` : ''}</td>
+        <td>${f.tipo && f.tipo !== 'terceros' ? `<small class="d" style="color:var(--acc,#3ec7f4)">${esc(TIPOS[f.tipo] || f.tipo)}</small>` : ''}${esc(f.titular || '')}<small class="d">${esc(f.destino)} · CUIT ${esc(f.cuit_destino || '—')}</small>${f.concepto || f.referencia ? `<small class="d">${esc([f.concepto, f.referencia].filter(Boolean).join(' · '))}</small>` : ''}</td>
         <td class="num">$ ${M(f.importe)}</td>
         <td><span class="${e[0]}">${e[1]}</span>${f.nro_operacion ? `<small class="d">op. ${esc(f.nro_operacion)}</small>` : ''}${f.detalle ? `<small class="d">${esc(f.detalle)}</small>` : ''}<small class="d">${esc(String(f.creado_por || '').split('@')[0])} ${new Date(f.creado).toLocaleString('es-AR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</small></td></tr>`; }).join('')}
       </tbody></table></div>` : '<p class="d" style="color:var(--mut)">No hay.</p>';
-    el.innerHTML = `<div class="mn-card"><div class="mn-l">Nueva transferencia</div>
+    const tabs = `<div class="fl-tabs" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px">${Object.entries(TIPOS).map(([k, v]) => `<button class="chip2" data-trtipo="${k}" aria-pressed="${tipo === k}" style="${tipo === k ? 'background:#12384d;color:#fff' : ''}">${v}</button>`).join('')}</div>`;
+    const campoDestino = tipo === 'terceros' ? `
+        <label style="grid-column:1/-1">Beneficiario (de la agenda)<input name="nombre" list="trBenef" placeholder="Escribí nombre o CUIT y elegí"><datalist id="trBenef">${benef.map((b) => `<option value="${esc(b.nombre)} · ${esc(b.cuit || '')}">${esc(b.destino)}</option>`).join('')}</datalist></label>
+        <label>CBU o alias destino<input name="destino" inputmode="text" placeholder="22 dígitos o alias"></label>
+        <label>CUIT del destinatario<input name="cuit" inputmode="numeric" placeholder="11 dígitos (opcional si está en la agenda)"></label>`
+      : `<label style="grid-column:1/-1">Cuenta destino<select name="ctadest"></select></label>`;
+    el.innerHTML = `<div class="mn-card"><div class="mn-l">Nueva transferencia</div>${tabs}
       <form id="trForm" class="tr-f" autocomplete="off">
         <label>Banco<select name="banco">${bancos.map((b) => `<option ${b === 'Credicoop' ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select></label>
         <label>Sociedad (origen)<select name="soc"></select></label>
-        <label style="grid-column:1/-1">Beneficiario (de la agenda)<input name="nombre" list="trBenef" placeholder="Escribí nombre o CUIT y elegí"><datalist id="trBenef">${benef.map((b) => `<option value="${esc(b.nombre)} · ${esc(b.cuit || '')}">${esc(b.destino)}</option>`).join('')}</datalist></label>
-        <label>CBU o alias destino<input name="destino" inputmode="text" placeholder="22 dígitos o alias"></label>
-        <label>CUIT del destinatario<input name="cuit" inputmode="numeric" placeholder="11 dígitos"></label>
+        ${campoDestino}
         <label>Importe<input name="importe" inputmode="decimal" placeholder="1.234.567,89"></label>
         <label>Concepto<input name="concepto" placeholder="Ej. Varios / Facturas"></label>
         <label>Referencia<input name="referencia" placeholder="opcional"></label>
@@ -97,8 +110,13 @@
       <div class="mn-card"><div class="mn-l">Últimos 20 días</div>${tabla(hechas, false)}</div>`;
     const fm = el.querySelector('#trForm');
     const ponerSocs = () => { const b = fm.banco.value; fm.soc.innerHTML = [...(socs[b] || [])].sort().map((s) => `<option>${esc(s)}</option>`).join(''); };
-    fm.banco.onchange = ponerSocs; ponerSocs();
-    fm.nombre.addEventListener('input', () => { const b = buscarBenef(fm.nombre.value); if (!b) return;
+    const ponerDest = () => { if (!fm.ctadest) return; const so = sinNum(fm.soc.value);
+      const ls = ctas.filter((c) => (tipo === 'propias' ? sinNum(c.sociedad) === so : sinNum(c.sociedad) !== so))
+        .sort((x, y) => x.sociedad.localeCompare(y.sociedad) || x.banco.localeCompare(y.banco));
+      fm.ctadest.innerHTML = ls.map((c) => { const d = destCta(c); return `<option value="${c.id}" ${d ? '' : 'disabled'}>${esc(c.sociedad)} · ${esc(c.banco)} · ${esc(c.nro_cuenta)}${d ? '' : ' (falta CBU)'}</option>`; }).join('') || '<option disabled>No hay cuentas</option>'; };
+    fm.banco.addEventListener('change', ponerDest); fm.soc.addEventListener('change', ponerDest);
+    fm.banco.onchange = () => { ponerSocs(); ponerDest(); }; ponerSocs(); ponerDest();
+    if (fm.nombre) fm.nombre.addEventListener('input', () => { const b = buscarBenef(fm.nombre.value); if (!b) return;
       fm.nombre.value = b.nombre; fm.destino.value = b.destino; fm.cuit.value = b.cuit || ''; if (b.concepto && !fm.concepto.value) fm.concepto.value = b.concepto; fm.importe.focus(); });
     const bu = el.querySelector('#trBusca'); if (bu) bu.oninput = () => { el.querySelector('#trBenefT').innerHTML = filasBenef(bu.value); };
   }
@@ -174,9 +192,19 @@
   document.addEventListener('click', async (e) => {
     const bj = e.target.closest('[data-trbaja]');
     if (bj) { if (!confirm('¿Quitar este beneficiario de la agenda?')) return; const { error } = await sb.rpc('benef_baja', { p_id: Number(bj.dataset.trbaja) }); if (error) alert(error.message); else pintar(); return; }
+    const tt = e.target.closest('[data-trtipo]'); if (tt) { tipo = tt.dataset.trtipo; pintar(); return; }
     const b = e.target.closest('[data-tr]'); if (!b) return;
     const a = b.dataset.tr;
-    if (a === 'agregar') { const fm = $('trForm'); const f = Object.fromEntries(new FormData(fm)); if (await guardar([f])) pintar(); }
+    if (a === 'agregar') {
+      const fm = $('trForm'); const f = Object.fromEntries(new FormData(fm)); f.tipo = tipo;
+      if (tipo !== 'terceros') {
+        const c = ctas.find((x) => String(x.id) === String(f.ctadest)); if (!c) { alert('Elegí la cuenta destino'); return; }
+        f.destino = destCta(c); f.cuit = SOC_CUIT[sinNum(c.sociedad)] || ''; f.destino_soc = c.sociedad; f.titular = `${c.sociedad} · ${c.banco} ${c.nro_cuenta}`;
+        if (!f.concepto) f.concepto = 'Varios';
+        if (c.banco === f.banco && sinNum(c.sociedad) === sinNum(f.soc) && tipo === 'propias' && c.banco !== 'Credicoop') { /* propias en otro banco: va por CBU */ }
+      }
+      delete f.ctadest; if (await guardar([f])) pintar();
+    }
     else if (a === 'excel') excel();
     else if (a === 'benefxls') benefExcel();
     else if (a === 'anular' || a === 'enviar') {
