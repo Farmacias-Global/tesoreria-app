@@ -26,6 +26,11 @@ button{font:inherit;cursor:pointer}
 .num{font-variant-numeric:tabular-nums;white-space:nowrap}
 .neg{color:var(--neg)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+details.prov{margin:2px 0 2px 8px;border-left:2px solid rgba(255,255,255,.08);padding-left:8px}
+details.prov>summary{display:flex;justify-content:space-between;gap:8px;cursor:pointer;padding:8px 0;list-style:none}
+details.prov>summary::-webkit-details-marker{display:none}
+details.prov>summary small{display:block;opacity:.6;font-size:.78em}
+.provb{padding:2px 0 6px}
 </style>
 </head>
 <body>
@@ -293,7 +298,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 <script>
 {
 // versión: si en el servidor hay una más nueva, la app se recarga sola (el celu a veces guarda la vieja)
-const VERSION = '2026-12-24-0945';
+const VERSION = '2026-12-24-1000';
 const revisarVersion = () => fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.ok ? r.text() : '').then((v) => { v = v.trim();
   if (/access_token|error_description/.test(location.hash)) return; // volviendo del mail de confirmación: no recargar (se perdería el ingreso)
   if (v && v !== VERSION && sessionStorage.getItem('recargado') !== v) { sessionStorage.setItem('recargado', v); location.replace(location.pathname + '?v=' + v + location.hash); } }).catch(() => {});
@@ -629,10 +634,12 @@ function elegirTipo(btn) {
   document.querySelectorAll('.picker').forEach((x) => x.remove());
   const d = document.createElement('div'); d.className = 'picker';
   d.innerHTML = TIPOS.map((x) => `<button class="opt" data-nuevo="${esc(x)}" data-mov="${btn.dataset.tipo}">${esc(x)}</button>`).join('');
-  btn.closest('.mov').after(d);
+  (btn.closest('.mov') || btn.closest('.provb')).after(d);
 }
 async function guardarTipo(b) {
-  const { error } = await sb.from('correcciones').insert({ movimiento_id: Number(b.dataset.mov), clasificacion: b.dataset.nuevo, nota: 'app' });
+  const ids = String(b.dataset.mov).split(',').map(Number).filter(Boolean);
+  if (ids.length > 1 && !confirm(`¿Pasar los ${ids.length} movimientos de este proveedor a "${b.dataset.nuevo}"? (queda como regla para los próximos)`)) return;
+  const { error } = await sb.from('correcciones').insert(ids.map((id) => ({ movimiento_id: id, clasificacion: b.dataset.nuevo, nota: 'app' })));
   if (error) { aviso('No se pudo guardar: ' + error.message, true); return; }
   const chip = document.querySelector(`[data-tipo="${b.dataset.mov}"]`);
   if (chip) { chip.textContent = b.dataset.nuevo; chip.classList.remove('rev'); }
@@ -771,7 +778,18 @@ async function informe(clave, desde, hasta, cuenta) {
   const g = {}, fuera = [];
   for (const m of data) { const k = categoria(m); if (k) (g[k] = g[k] || []).push(m); else fuera.push(m); }
   const suma = (ms) => ms.reduce((a, m) => a + Number(m.importe), 0);
-  const det = (ms) => ms.slice().sort((a, b) => Math.abs(b.importe) - Math.abs(a.importe)).map((m) => { const c = cta[m.cuenta_id] || {};
+  const det = (ms) => {
+    // 24/12 Carla: dentro de cada cuenta del informe, agrupado por proveedor; el cambio de cuenta se hace para todo el bloque
+    const gp = {};
+    for (const m of ms) { const k = String(m.contraparte || m.concepto || 'Sin dato').trim(); (gp[k] = gp[k] || []).push(m); }
+    return Object.entries(gp).sort((a, b) => Math.abs(suma(b[1])) - Math.abs(suma(a[1]))).map(([k, xs]) => {
+      if (xs.length === 1) return det1(xs);
+      const v = suma(xs), tipos = [...new Set(xs.map((m) => m.tipo || 'Sin clasificar'))], rev = xs.filter((m) => m.revisar).length;
+      return `<details class="prov"><summary><span>${esc(k)}<small>${xs.length} mov.${rev ? ' · ' + rev + ' a revisar' : ''}</small></span><b class="num ${v < 0 ? 'neg' : ''}">${$$(v, 0)}</b></summary>
+        <div class="provb"><button class="chip ${rev ? 'rev' : ''}" data-tipo="${xs.map((m) => m.id).join(',')}" title="Cambiar la cuenta de todo el bloque">${esc(tipos.length === 1 ? tipos[0] : 'Varias cuentas')} · cambiar las ${xs.length}</button></div>${det1(xs)}</details>`;
+    }).join('');
+  };
+  const det1 = (ms) => ms.slice().sort((a, b) => Math.abs(b.importe) - Math.abs(a.importe)).map((m) => { const c = cta[m.cuenta_id] || {};
     return `<div class="mov"><div class="c">${esc(m.concepto)}${m.contraparte ? ' · ' + esc(m.contraparte) : ''}<div class="f">${fmtDia(m.fecha)} · ${esc(NOMBRE[c.banco] || c.banco || '')} ${esc(c.sociedad || '')}${nroCpbte(m)}</div></div>
       <div class="i num ${m.importe < 0 ? 'neg' : ''}">${$$(m.importe, 2)}</div>
       <button class="chip ${m.revisar ? 'rev' : ''}" data-tipo="${m.id}">${esc(m.tipo || 'Sin clasificar')}${m.revisar ? ' · revisar' : ''}</button></div>`; }).join('');
