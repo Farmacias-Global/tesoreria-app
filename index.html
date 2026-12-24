@@ -41,6 +41,10 @@ details.prov>summary small{display:block;opacity:.6;font-size:.78em}
 .mes-t tr.fuerte th,.mes-t tr.fuerte td{font-size:1.05em}
 .mes-t tr.fuera{opacity:.6}
 .mes-t .tot{font-weight:700;border-left:1px solid var(--line)}
+.mov:has(>.msel){grid-template-columns:auto 1fr auto}
+.mov .msel{grid-row:span 2;margin:3px 2px 0 0;width:18px;height:18px;accent-color:var(--celeste)}
+.mov:has(>.msel)>.chip{grid-column:2/4;justify-self:start}
+.tpick .regla{display:block;width:100%;font-size:.85em;margin:0 0 6px;opacity:.9}
 </style>
 </head>
 <body>
@@ -308,7 +312,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 <script>
 {
 // versión: si en el servidor hay una más nueva, la app se recarga sola (el celu a veces guarda la vieja)
-const VERSION = '2026-12-24-1010';
+const VERSION = '2026-12-24-1025';
 const revisarVersion = () => fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.ok ? r.text() : '').then((v) => { v = v.trim();
   if (/access_token|error_description/.test(location.hash)) return; // volviendo del mail de confirmación: no recargar (se perdería el ingreso)
   if (v && v !== VERSION && sessionStorage.getItem('recargado') !== v) { sessionStorage.setItem('recargado', v); location.replace(location.pathname + '?v=' + v + location.hash); } }).catch(() => {});
@@ -487,6 +491,11 @@ function pintarSel() {
   $('selLimpiar').onclick = (e) => { e.stopPropagation(); tildadas.clear(); guardarTild(); document.querySelectorAll('input.sel').forEach((i) => { i.checked = false; i.closest('.dsoc').classList.remove('tild'); }); pintarSel(); };
 }
 document.addEventListener('change', (e) => {
+  if (e.target.classList && e.target.classList.contains('msel')) {
+    const blq = e.target.closest('details.prov'), b = blq && blq.querySelector('.provb .chip'); if (!b) return;
+    const k = blq.querySelectorAll('.msel:checked').length;
+    b.textContent = `${b.dataset.lab} · ${k ? 'cambiar las ' + k + ' tildadas' : 'cambiar las ' + b.dataset.n}`; return;
+  }
   const i = e.target; if (!i.matches || !i.matches('input.sel')) return;
   if (i.checked) tildadas.add(i.dataset.sel); else tildadas.delete(i.dataset.sel);
   i.closest('.dsoc').classList.toggle('tild', i.checked); guardarTild(); pintarSel();
@@ -641,19 +650,25 @@ function vigilar(pedido = false) {
 
 let movAbierto = null;
 function elegirTipo(btn) {
-  document.querySelectorAll('.picker').forEach((x) => x.remove());
-  const d = document.createElement('div'); d.className = 'picker';
-  d.innerHTML = TIPOS.map((x) => `<button class="opt" data-nuevo="${esc(x)}" data-mov="${btn.dataset.tipo}">${esc(x)}</button>`).join('');
+  document.querySelectorAll('.tpick').forEach((x) => x.remove());
+  // 24/12 Carla: en un bloque de proveedor se cambian las tildadas (o todo el bloque si no hay ninguna tildada)
+  let ids = String(btn.dataset.tipo), parcial = false;
+  const blq = btn.closest('details.prov');
+  if (blq) { const t = [...blq.querySelectorAll('.msel:checked')].map((x) => x.dataset.id); if (t.length) { ids = t.join(','); parcial = t.length < blq.querySelectorAll('.msel').length; } }
+  const d = document.createElement('div'); d.className = 'picker tpick';
+  d.innerHTML = `<label class="regla"><input type="checkbox" class="pkRegla" ${parcial ? '' : 'checked'}> Que quede como regla para los próximos movimientos${parcial ? ' (no conviene: elegiste solo algunas)' : ''}</label>`
+    + TIPOS.map((x) => `<button class="opt" data-nuevo="${esc(x)}" data-mov="${ids}">${esc(x)}</button>`).join('');
   (btn.closest('.mov') || btn.closest('.provb')).after(d);
 }
 async function guardarTipo(b) {
   const ids = String(b.dataset.mov).split(',').map(Number).filter(Boolean);
-  if (ids.length > 1 && !confirm(`¿Pasar los ${ids.length} movimientos de este proveedor a "${b.dataset.nuevo}"? (queda como regla para los próximos)`)) return;
-  const { error } = await sb.from('correcciones').insert(ids.map((id) => ({ movimiento_id: id, clasificacion: b.dataset.nuevo, nota: 'app' })));
+  const pk = b.closest('.tpick'), regla = !!(pk && pk.querySelector('.pkRegla:checked'));
+  if (ids.length > 1 && !confirm(`¿Pasar ${ids.length} movimientos a "${b.dataset.nuevo}"?${regla ? ' (queda como regla para los próximos)' : ' (solo estos, sin regla)'}`)) return;
+  const { error } = await sb.from('correcciones').insert(ids.map((id) => ({ movimiento_id: id, clasificacion: b.dataset.nuevo, nota: regla ? 'app' : 'app-puntual' })));
   if (error) { aviso('No se pudo guardar: ' + error.message, true); return; }
   const chip = document.querySelector(`[data-tipo="${b.dataset.mov}"]`);
   if (chip) { chip.textContent = b.dataset.nuevo; chip.classList.remove('rev'); }
-  b.closest('.picker').remove();
+  b.closest('.tpick').remove();
   if (periodo && !periodo.lista) informe(periodo.clave, periodo.desde, periodo.hasta, periodo.cuenta);
 }
 // Informe Diario igual que el tablero (detalle.py): categoría -> (tipos, signo) ; +1 solo ingresos, -1 solo egresos, 0 ambos
@@ -828,11 +843,11 @@ async function informe(clave, desde, hasta, cuenta) {
       if (xs.length === 1) return det1(xs);
       const v = suma(xs), tipos = [...new Set(xs.map((m) => m.tipo || 'Sin clasificar'))], rev = xs.filter((m) => m.revisar).length;
       return `<details class="prov"><summary><span>${esc(k)}<small>${xs.length} mov.${rev ? ' · ' + rev + ' a revisar' : ''}</small></span><b class="num ${v < 0 ? 'neg' : ''}">${$$(v, 0)}</b></summary>
-        <div class="provb"><button class="chip ${rev ? 'rev' : ''}" data-tipo="${xs.map((m) => m.id).join(',')}" title="Cambiar la cuenta de todo el bloque">${esc(tipos.length === 1 ? tipos[0] : 'Varias cuentas')} · cambiar las ${xs.length}</button></div>${det1(xs)}</details>`;
+        <div class="provb"><button class="chip ${rev ? 'rev' : ''}" data-tipo="${xs.map((m) => m.id).join(',')}" data-n="${xs.length}" data-lab="${esc(tipos.length === 1 ? tipos[0] : 'Varias cuentas')}" title="Cambiar la cuenta de todo el bloque o de las tildadas">${esc(tipos.length === 1 ? tipos[0] : 'Varias cuentas')} · cambiar las ${xs.length}</button><small class="d"> o tildá algunas</small></div>${det1(xs, true)}</details>`;
     }).join('');
   };
-  const det1 = (ms) => ms.slice().sort((a, b) => Math.abs(b.importe) - Math.abs(a.importe)).map((m) => { const c = cta[m.cuenta_id] || {};
-    return `<div class="mov"><div class="c">${esc(m.concepto)}${m.contraparte ? ' · ' + esc(m.contraparte) : ''}<div class="f">${fmtDia(m.fecha)} · ${esc(NOMBRE[c.banco] || c.banco || '')} ${esc(c.sociedad || '')}${nroCpbte(m)}</div></div>
+  const det1 = (ms, sel) => ms.slice().sort((a, b) => Math.abs(b.importe) - Math.abs(a.importe)).map((m) => { const c = cta[m.cuenta_id] || {};
+    return `<div class="mov">${sel ? `<input type="checkbox" class="msel" data-id="${m.id}">` : ''}<div class="c">${esc(m.concepto)}${m.contraparte ? ' · ' + esc(m.contraparte) : ''}<div class="f">${fmtDia(m.fecha)} · ${esc(NOMBRE[c.banco] || c.banco || '')} ${esc(c.sociedad || '')}${nroCpbte(m)}</div></div>
       <div class="i num ${m.importe < 0 ? 'neg' : ''}">${$$(m.importe, 2)}</div>
       <button class="chip ${m.revisar ? 'rev' : ''}" data-tipo="${m.id}">${esc(m.tipo || 'Sin clasificar')}${m.revisar ? ' · revisar' : ''}</button></div>`; }).join('');
   const linea = (lab, ms) => { const v = suma(ms), rev = ms.filter((m) => m.revisar).length;
