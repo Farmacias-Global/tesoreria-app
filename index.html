@@ -293,7 +293,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 <script>
 {
 // versión: si en el servidor hay una más nueva, la app se recarga sola (el celu a veces guarda la vieja)
-const VERSION = '2026-12-23-2120';
+const VERSION = '2026-12-24-0945';
 const revisarVersion = () => fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.ok ? r.text() : '').then((v) => { v = v.trim();
   if (/access_token|error_description/.test(location.hash)) return; // volviendo del mail de confirmación: no recargar (se perdería el ingreso)
   if (v && v !== VERSION && sessionStorage.getItem('recargado') !== v) { sessionStorage.setItem('recargado', v); location.replace(location.pathname + '?v=' + v + location.hash); } }).catch(() => {});
@@ -640,6 +640,11 @@ async function guardarTipo(b) {
   if (periodo && !periodo.lista) informe(periodo.clave, periodo.desde, periodo.hasta, periodo.cuenta);
 }
 // Informe Diario igual que el tablero (detalle.py): categoría -> (tipos, signo) ; +1 solo ingresos, -1 solo egresos, 0 ambos
+// 24/12 Carla: en EGRESOS primero Mercadería, Mercadería Drog. y Sueldos; el resto por abecedario
+const FIJAS = ['Mercadería', 'Mercadería Drog.', 'Sueldos'];
+const ordenCats = (sec, cats) => sec !== 'EGRESOS' ? cats : cats.slice().sort((a, b) => {
+  const ia = FIJAS.indexOf(a[0]), ib = FIJAS.indexOf(b[0]);
+  return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a[0].localeCompare(b[0], 'es', { sensitivity: 'base' }); });
 const INFORME = [
   ['INGRESOS', [['Tarjeta de crédito', ['tarjeta de credito', 'tarjeta de creditos'], 1], ['Obras Sociales', ['obras sociales'], 0], ['Efectivo', ['efectivo'], 0],
     ['Cuentas Corrientes', ['cuentas corrientes'], 0], ['Mercado Pago', ['mercado pago'], 1]]],
@@ -774,7 +779,7 @@ async function informe(clave, desde, hasta, cuenta) {
     return `<details class="cat"><summary><span>${esc(lab)}<small>${ms.length} mov.${rev ? ' · ' + rev + ' a revisar' : ''}</small></span><b class="num ${v < 0 ? 'neg' : ''}">${$$(v, 0)}</b></summary>${det(ms)}</details>`; };
   const tot = {}; let html = '';
   for (const [sec, cats] of INFORME) {
-    const con = cats.filter(([lab]) => g[lab]); tot[sec] = con.reduce((a, [lab]) => a + suma(g[lab]), 0);
+    const con = ordenCats(sec, cats.filter(([lab]) => g[lab])); tot[sec] = con.reduce((a, [lab]) => a + suma(g[lab]), 0);
     html += `<div class="secc"><span>${sec}</span><b class="num ${tot[sec] < 0 ? 'neg' : ''}">${$$(tot[sec], 0)}</b></div>` + (con.length ? con.map(([lab]) => linea(lab, g[lab])).join('') : '<div class="f0">Sin movimientos</div>');
     if (sec === 'EGRESOS') { const r = tot.INGRESOS + tot.EGRESOS; html += `<div class="res"><span>Resultado operativo</span><b class="num ${r < 0 ? 'neg' : ''}">${$$(r, 0)}</b></div>`; }
   }
