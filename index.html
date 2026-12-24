@@ -45,6 +45,10 @@ details.prov>summary small{display:block;opacity:.6;font-size:.78em}
 .mov .msel{grid-row:span 2;margin:3px 2px 0 0;width:18px;height:18px;accent-color:var(--celeste)}
 .mov:has(>.msel)>.chip{grid-column:2/4;justify-self:start}
 .tpick .regla{display:block;width:100%;font-size:.85em;margin:0 0 6px;opacity:.9}
+.cat.resto>summary>span{font-weight:700}
+.restob{padding-left:12px;border-left:2px solid var(--line);margin-bottom:6px}
+.mes-t tr.sub th,.mes-t tr.sub td{font-weight:700}
+.mes-t tr.ind th{padding-left:18px;opacity:.85}
 </style>
 </head>
 <body>
@@ -312,7 +316,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 <script>
 {
 // versión: si en el servidor hay una más nueva, la app se recarga sola (el celu a veces guarda la vieja)
-const VERSION = '2026-12-24-1025';
+const VERSION = '2026-12-24-1035';
 const revisarVersion = () => fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.ok ? r.text() : '').then((v) => { v = v.trim();
   if (/access_token|error_description/.test(location.hash)) return; // volviendo del mail de confirmación: no recargar (se perdería el ingreso)
   if (v && v !== VERSION && sessionStorage.getItem('recargado') !== v) { sessionStorage.setItem('recargado', v); location.replace(location.pathname + '?v=' + v + location.hash); } }).catch(() => {});
@@ -806,7 +810,9 @@ async function informeMeses(desde, hasta, cuenta, chips) {
   for (const [sec, cats] of INFORME) {
     const labs = ordenCats(sec, cats).map(([l]) => l).filter((l) => v[l]);
     secT[sec] = sumar(labs);
-    body += fila(sec, secT[sec], 'sec') + labs.map((l) => fila(l, v[l])).join('');
+    if (sec === 'EGRESOS') { const fij = labs.filter((l) => FIJAS.includes(l)), rs = labs.filter((l) => !FIJAS.includes(l));
+      body += fila(sec, secT[sec], 'sec') + fij.map((l) => fila(l, v[l])).join('') + (rs.length ? fila('Resto de los egresos', sumar(rs), 'sub') + rs.map((l) => fila('· ' + l, v[l], 'ind')).join('') : ''); }
+    else body += fila(sec, secT[sec], 'sec') + labs.map((l) => fila(l, v[l])).join('');
     if (sec === 'EGRESOS') body += fila('Resultado operativo', Object.fromEntries(meses.map((m) => [m, secT.INGRESOS[m] + secT.EGRESOS[m]])), 'res');
   }
   body += fila('Resultado neto', Object.fromEntries(meses.map((m) => [m, Object.values(secT).reduce((a, t) => a + t[m], 0)])), 'res fuerte');
@@ -852,10 +858,17 @@ async function informe(clave, desde, hasta, cuenta) {
       <button class="chip ${m.revisar ? 'rev' : ''}" data-tipo="${m.id}">${esc(m.tipo || 'Sin clasificar')}${m.revisar ? ' · revisar' : ''}</button></div>`; }).join('');
   const linea = (lab, ms) => { const v = suma(ms), rev = ms.filter((m) => m.revisar).length;
     return `<details class="cat"><summary><span>${esc(lab)}<small>${ms.length} mov.${rev ? ' · ' + rev + ' a revisar' : ''}</small></span><b class="num ${v < 0 ? 'neg' : ''}">${$$(v, 0)}</b></summary>${det(ms)}</details>`; };
+  // 24/12 Carla: Mercadería, Mercadería Drog. y Sueldos a la vista; el resto de los egresos en un desplegable, por abecedario
+  const lineasEgr = (con) => {
+    const fij = con.filter(([l]) => FIJAS.includes(l)), resto = con.filter(([l]) => !FIJAS.includes(l));
+    if (!resto.length) return fij.map(([l]) => linea(l, g[l])).join('');
+    const ms = resto.flatMap(([l]) => g[l]), v = suma(ms), rev = ms.filter((m) => m.revisar).length;
+    return fij.map(([l]) => linea(l, g[l])).join('') + `<details class="cat resto"><summary><span>Resto de los egresos<small>${resto.length} cuentas · ${ms.length} mov.${rev ? ' · ' + rev + ' a revisar' : ''}</small></span><b class="num ${v < 0 ? 'neg' : ''}">${$$(v, 0)}</b></summary><div class="restob">${resto.map(([l]) => linea(l, g[l])).join('')}</div></details>`;
+  };
   const tot = {}; let html = '';
   for (const [sec, cats] of INFORME) {
     const con = ordenCats(sec, cats.filter(([lab]) => g[lab])); tot[sec] = con.reduce((a, [lab]) => a + suma(g[lab]), 0);
-    html += `<div class="secc"><span>${sec}</span><b class="num ${tot[sec] < 0 ? 'neg' : ''}">${$$(tot[sec], 0)}</b></div>` + (con.length ? con.map(([lab]) => linea(lab, g[lab])).join('') : '<div class="f0">Sin movimientos</div>');
+    html += `<div class="secc"><span>${sec}</span><b class="num ${tot[sec] < 0 ? 'neg' : ''}">${$$(tot[sec], 0)}</b></div>` + (con.length ? (sec === 'EGRESOS' ? lineasEgr(con) : con.map(([lab]) => linea(lab, g[lab])).join('')) : '<div class="f0">Sin movimientos</div>');
     if (sec === 'EGRESOS') { const r = tot.INGRESOS + tot.EGRESOS; html += `<div class="res"><span>Resultado operativo</span><b class="num ${r < 0 ? 'neg' : ''}">${$$(r, 0)}</b></div>`; }
   }
   const neto = tot.INGRESOS + tot.EGRESOS + tot['FINANCIACIÓN'];
