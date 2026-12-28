@@ -238,7 +238,11 @@
     }
     if ([301, 302, 312, 351, 352, 28, 270, 360, 935].includes(cod)) return sig([9, 9, 9, 9, 10, 10, 10, 11, 11, 11][d]);
     if ([217, 787].includes(cod)) return sig(20);
-    if (cod === 10 && /anticipo/i.test(r.concepto)) { const k = parseInt(r.cuota, 10) || 1, mm = k + 3; return f(y + (mm > 12 ? 1 : 0), ((mm - 1) % 12) + 1, [13, 13, 13, 14, 14, 14, 15, 15, 15, 15][d]); }
+    if (cod === 10 && /anticipo/i.test(r.concepto)) { // anticipo 1 en junio (el 8 vence en enero y el 9 en febrero); si cae sábado o domingo pasa al lunes. Verificado con ARCA, CR (Carla, 28/12)
+      const k = parseInt(r.cuota, 10) || 1, x = new Date(y, k + 4, [13, 13, 13, 14, 14, 14, 15, 15, 15, 15][d], 12), w = x.getDay();
+      if (w === 6 || w === 0) x.setDate(x.getDate() + (w === 6 ? 2 : 1));
+      return isoDia(x);
+    }
     if (cod === 10) return f(y + 1, 5, 13);
     return sig(20);
   }
