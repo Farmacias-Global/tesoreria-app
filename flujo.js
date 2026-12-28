@@ -206,6 +206,17 @@
       todo('cash_ignorado', (q) => q.select('*')).catch(() => []),
     ]);
     const arca = await cargarArca().catch(() => null);
+    // 28/12 Carla: ingresos proyectados = lo REAL que entró en los bancos los últimos 30 días, por día hábil, llevado a los días hábiles que vienen
+    let ingReal = null;
+    try {
+      const hh = hoy(), d0 = sumar(hh, -30), d1 = sumar(hh, -1);
+      const rr = await sb.rpc('ingresos_dia', { p_desde: d0, p_hasta: d1 });
+      if (!rr.error && rr.data && rr.data.length) {
+        const tot = rr.data.reduce((t, x) => t + Number(x.total), 0);
+        const hab = rr.data.filter((x) => { const w = new Date(x.fecha + 'T12:00:00').getDay(); return w > 0 && w < 6 && Number(x.total) > 50e6; }).length;
+        if (hab >= 10) ingReal = { prom: tot / hab, tot, hab, desde: d0, hasta: d1 };
+      }
+    } catch (e) { /* si falla, quedan los del Cash */ }
     // cheques del Cash que ya se debitaron en el banco (los trae el robot): se dan por pagados
     const pg = await sb.rpc('cash_pagados'); const pag = {};
     for (const x of (pg.data || [])) pag[x.clave] = x;
@@ -222,7 +233,7 @@
     }
     const todos = items.map((i) => ({ ...i, monto: Number(i.monto) }));
     const ignDe = (i) => igRaw[estable(i)] || igRaw[i.clave];
-    return { carga, dias, items: todos.filter((i) => !pag[i.clave] && !ignDe(i)), ignorados: todos.filter((i) => !pag[i.clave] && ignDe(i)).map((i) => ({ ...i, ign: ignDe(i) })), pagados: todos.filter((i) => pag[i.clave]).map((i) => ({ ...i, pago: pag[i.clave] })), fx, venta: venta.length ? v : null, arca };
+    return { carga, ingReal, dias, items: todos.filter((i) => !pag[i.clave] && !ignDe(i)), ignorados: todos.filter((i) => !pag[i.clave] && ignDe(i)).map((i) => ({ ...i, ign: ignDe(i) })), pagados: todos.filter((i) => pag[i.clave]).map((i) => ({ ...i, pago: pag[i.clave] })), fx, venta: venta.length ? v : null, arca };
   }
 
   // ---------- Impuestos ARCA (14/12) ----------
@@ -312,7 +323,7 @@
     const dia = {}; const D = (f) => (dia[f] = dia[f] || { fecha: f, ingresos: 0, financ: 0, drogs: 0, estimados: 0, J: 0, G: 0, F: 0, E: 0, L: 0, M: 0, T: 0 });
     // financiación: la del Cash + lo que cambia si se mueve un cheque de financiación (factor × monto, 2 hábiles después)
     const fac = Number(F.carga.factor || 0.88);
-    for (const d of F.dias) { const x = D(d.fecha); x.ingresos = Number(d.ingresos); x.financ = Number(d.financ); x.drogs = Number(d.drogs); x.estimados = Number(d.estimados); }
+    for (const d of F.dias) { const x = D(d.fecha); x.ingresos = F.ingReal && vista.ingReal !== false ? F.ingReal.prom : Number(d.ingresos); x.financ = Number(d.financ); x.drogs = Number(d.drogs); x.estimados = Number(d.estimados); }
     for (const it of F.items) {
       const orig = it.fecha < h ? h : it.fecha, nueva = fechaEf(it);
       D(nueva)[it.col] += it.monto;
@@ -366,7 +377,7 @@
     if (vista.tab === 'flujo') {
       html += `<div class="fl-ops">
         <span>Arranca con</span><button class="chip2" data-fl="arr:saldo" aria-pressed="${vista.arranque === 'saldo'}">Saldo bancos</button><button class="chip2" data-fl="arr:disp" aria-pressed="${vista.arranque === 'disp'}">Disponible (con acuerdos)</button>
-        <label><input type="checkbox" data-flc="fact" ${vista.fact ? 'checked' : ''}> sumar Facturado</label><label><input type="checkbox" data-flc="pres" ${vista.pres ? 'checked' : ''}> sumar Presupuestado</label></div>
+        ${F.ingReal ? `<label><input type="checkbox" data-flc="ingReal" ${vista.ingReal !== false ? 'checked' : ''}> ingresos según lo real (últimos 30 días)</label>` : ''}<label><input type="checkbox" data-flc="fact" ${vista.fact ? 'checked' : ''}> sumar Facturado</label><label><input type="checkbox" data-flc="pres" ${vista.pres ? 'checked' : ''}> sumar Presupuestado</label></div>
         <div class="fl-kpis">
           <div><small>Hoy</small><b class="num ${c.ini < 0 ? 'neg' : ''}">${millones(c.ini)}</b></div>
           <div><small>Mínimo · ${dd(c.min.fecha)}</small><b class="num ${c.min.saldo < 0 ? 'neg' : ''}">${millones(c.min.saldo)}</b></div>
@@ -532,7 +543,8 @@
         </div>
         ${info.length ? `<div class="mn-ap"><span>Facturado + Presupuestado (informativo)</span><span class="num">${M(info.reduce((t, x) => t + x.monto, 0))} M</span></div>` : ''}
       </div>`;
-    html += seccion('r:ing', 'Ingresos', entradas, barras([{ lab: 'Ingresos estimados', v: ing, n: null }, { lab: 'Financiación (cheques descontados)', v: fnc, n: null }].filter((x) => x.v), 'r:ingb', M), M);
+    const notaIng = F.ingReal && vista.ingReal !== false ? `Ingresos estimados = lo real que entró en los bancos del ${dd(F.ingReal.desde)} al ${dd(F.ingReal.hasta)} (${M(F.ingReal.tot)} M en ${F.ingReal.hab} días hábiles = ${M(F.ingReal.prom)} M por día hábil) × ${rs.filter((r) => r.ing).length} días hábiles del período.` : 'Ingresos estimados = columna de ingresos del Cash.';
+    html += seccion('r:ing', 'Ingresos', entradas, `<div class="mn-n">${notaIng}</div>` + barras([{ lab: 'Ingresos estimados', v: ing, n: null }, { lab: 'Financiación (cheques descontados)', v: fnc, n: null }].filter((x) => x.v), 'r:ingb', M), M);
     html += seccion('r:obl', 'Obligaciones por tipo', oblig, resumenObl.map((x) => `<div class="mn-sub2">${seccion('r:obl:' + x.id, x.lab, x.v, x.html || barras(x.det, 'r:obl' + x.id, M), M)}</div>`).join('') + (Math.abs(vFin + vNt + vEstr + vFP - oblig) > 1 ? `<div class="mn-n">Diferencia sin asignar: ${M(oblig - vFin - vNt - vEstr - vFP)} M</div>` : ''), M);
     // 28/12 Carla: financiación y cheques emitidos ya están abiertos dentro de Obligaciones por tipo; no se repiten abajo
     if (info.length) html += seccion('r:info', 'Facturado y Presupuestado (informativo, sin sumar)', sumIt(info), barras(agrupar(info, (it) => COLS[it.col].n.replace(' (informativa)', '')), 'r:infob', M), M);
