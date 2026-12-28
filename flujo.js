@@ -503,7 +503,15 @@
     const sumIt = (xs) => xs.reduce((t, x) => t + x.monto, 0);
     const vFin = sumIt(obl.filter((it) => it.col === 'F')), vNt = sumIt(obl.filter((it) => it.col === 'G')), vFP = sumIt(obl.filter((it) => it.col === 'L' || it.col === 'M'));
     const vEstr = grupos.reduce((t, g) => t + g.v, 0);
-    const resumenObl = [{ lab: 'Cheques de financiación', v: vFin, n: null }, { lab: 'Cheques emitidos (resto)', v: vNt, n: null }, { lab: 'Estructura', v: vEstr, n: null }, { lab: 'Facturado y Presupuestado', v: vFP, n: null }].filter((x) => x.v);
+    // 28/12 Carla: cada clasificación se abre por tipo de gasto (mercadería, insumos, etc.)
+    const rub = (it) => titulo(String(it.rubro || 'Otros').toLowerCase());
+    const itG = obl.filter((it) => it.col === 'G'), itF = obl.filter((it) => it.col === 'F'), itFP = obl.filter((it) => it.col === 'L' || it.col === 'M');
+    const resumenObl = [
+      { id: 'g', lab: 'Cheques emitidos', v: vNt, det: agrupar(itG, rub) },
+      { id: 'f', lab: 'Cheques de financiación', v: vFin, det: F.venta ? agrupar(itF, bancoLab).map((x) => ({ ...x, lab: 'Vendidos en ' + x.lab })) : agrupar(itF, rub) },
+      { id: 'r', lab: 'Resto', v: vEstr, det: grupos },
+      { id: 'p', lab: 'Facturado y Presupuestado', v: vFP, det: agrupar(itFP, (it) => (it.col === 'L' ? 'Mercadería facturada' : 'Mercadería presupuestada')) },
+    ].filter((x) => x.v);
     let html = `<div class="fl-ops"><button class="chip2" data-fl="per:dia" aria-pressed="${vista.per === 'dia'}">Día</button><button class="chip2" data-fl="per:semana" aria-pressed="${vista.per === 'semana'}">Semana</button><button class="chip2" data-fl="per:mes" aria-pressed="${vista.per === 'mes'}">Mes</button>
       <span class="per-nav"><button class="chip2" data-fl="pmov:-1" aria-label="Anterior">‹</button><b>${nom}</b><button class="chip2" data-fl="pmov:1" aria-label="Siguiente">›</button></span></div>
       <div class="mn-card">
@@ -517,12 +525,10 @@
         ${info.length ? `<div class="mn-ap"><span>Facturado + Presupuestado (informativo)</span><span class="num">${M(info.reduce((t, x) => t + x.monto, 0))} M</span></div>` : ''}
       </div>`;
     html += seccion('r:ing', 'Ingresos', entradas, barras([{ lab: 'Ingresos estimados', v: ing, n: null }, { lab: 'Financiación (cheques descontados)', v: fnc, n: null }].filter((x) => x.v), 'r:ingb', M), M);
-    html += seccion('r:obl', 'Obligaciones por tipo', oblig, barras(resumenObl, 'r:oblb', M) + (Math.abs(vFin + vNt + vEstr + vFP - oblig) > 1 ? `<div class="mn-n">Diferencia sin asignar: ${M(oblig - vFin - vNt - vEstr - vFP)} M</div>` : ''), M);
+    html += seccion('r:obl', 'Obligaciones por tipo', oblig, resumenObl.map((x) => `<div class="mn-sub2">${seccion('r:obl:' + x.id, x.lab, x.v, barras(x.det, 'r:obl' + x.id, M), M)}</div>`).join('') + (Math.abs(vFin + vNt + vEstr + vFP - oblig) > 1 ? `<div class="mn-n">Diferencia sin asignar: ${M(oblig - vFin - vNt - vEstr - vFP)} M</div>` : ''), M);
     html += bloqueFinanc(its, M, 'r:');
     const nt = its.filter((it) => it.col === 'G'); if (nt.length) html += seccion('r:nte', 'Cheques emitidos (resto) por emisor', nt.reduce((t, x) => t + x.monto, 0), barras(agrupar(nt, emisorLab), 'r:nteb', M), M);
-    if (grupos.length) html += seccion('r:estr', 'Estructura por tipo', vEstr, barras(grupos, 'r:estrb', M), M);
-    const fp = its.filter((it) => it.col === 'L' || it.col === 'M');
-    if (fp.length) html += seccion('r:info', `Facturado y Presupuestado${info.length ? ' (informativo, sin sumar)' : ''}`, sumIt(fp), barras(agrupar(fp, (it) => COLS[it.col].n.replace(' (informativa)', '')), 'r:infob', M), M);
+    if (info.length) html += seccion('r:info', 'Facturado y Presupuestado (informativo, sin sumar)', sumIt(info), barras(agrupar(info, (it) => COLS[it.col].n.replace(' (informativa)', '')), 'r:infob', M), M);
     if (vista.per !== 'dia') html += seccion('r:dias', 'Día por día', fin - ini, rs.map((r) => `<div class="fl-d dd"><span>${nomDia(r.fecha)} ${dd(r.fecha)}</span><span class="num ${r.neto < 0 ? 'neg' : 'pos'}">${M(r.neto)}</span><span class="num b ${r.saldo < 0 ? 'neg' : 'pos'}">${M(r.saldo)}</span></div>`).join(''), M, 'Resultado del día y saldo al cierre.');
     return html;
   }
