@@ -31,24 +31,12 @@ details.prov>summary{display:flex;justify-content:space-between;gap:8px;cursor:p
 details.prov>summary::-webkit-details-marker{display:none}
 details.prov>summary small{display:block;opacity:.6;font-size:.78em}
 .provb{padding:2px 0 6px}
-.mes-w{overflow-x:auto;margin:8px 0}
-.mes-t{border-collapse:collapse;font-size:.85em;white-space:nowrap}
-.mes-t th,.mes-t td{padding:6px 8px;text-align:right;border-bottom:1px solid var(--line)}
-.mes-t tbody th{text-align:left;position:sticky;left:0;background:var(--card);font-weight:500;z-index:1}
-.mes-t thead th{opacity:.7;font-weight:600}
-.mes-t tr.sec th,.mes-t tr.sec td{font-weight:700;padding-top:14px}
-.mes-t tr.res th,.mes-t tr.res td{font-weight:700;background:rgba(255,255,255,.04)}
-.mes-t tr.fuerte th,.mes-t tr.fuerte td{font-size:1.05em}
-.mes-t tr.fuera{opacity:.6}
-.mes-t .tot{font-weight:700;border-left:1px solid var(--line)}
 .mov:has(>.msel){grid-template-columns:auto 1fr auto}
 .mov .msel{grid-row:span 2;margin:3px 2px 0 0;width:18px;height:18px;accent-color:var(--celeste)}
 .mov:has(>.msel)>.chip{grid-column:2/4;justify-self:start}
 .tpick .regla{display:block;width:100%;font-size:.85em;margin:0 0 6px;opacity:.9}
 .cat.resto>summary>span{font-weight:700}
 .restob{padding-left:12px;border-left:2px solid var(--line);margin-bottom:6px}
-.mes-t tr.sub th,.mes-t tr.sub td{font-weight:700}
-.mes-t tr.ind th{padding-left:18px;opacity:.85}
 </style>
 </head>
 <body>
@@ -316,7 +304,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 <script>
 {
 // versión: si en el servidor hay una más nueva, la app se recarga sola (el celu a veces guarda la vieja)
-const VERSION = '2026-12-28-1105';
+const VERSION = '2026-12-28-1500';
 const revisarVersion = () => fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.ok ? r.text() : '').then((v) => { v = v.trim();
   if (/access_token|error_description/.test(location.hash)) return; // volviendo del mail de confirmación: no recargar (se perdería el ingreso)
   if (v && v !== VERSION && sessionStorage.getItem('recargado') !== v) { sessionStorage.setItem('recargado', v); location.replace(location.pathname + '?v=' + v + location.hash); } }).catch(() => {});
@@ -803,21 +791,21 @@ async function informeMeses(desde, hasta, cuenta, chips) {
     const lab = categoria({ tipo: r.tipo, importe: r.pos ? 1 : -1, concepto: r.debin ? 'DEBIN' : '' }) || '__fuera';
     (v[lab] = v[lab] || {})[r.mes] = (v[lab][r.mes] || 0) + Number(r.total); nrev[lab] = (nrev[lab] || 0) + Number(r.rev);
   }
-  const fmt = (x) => x ? `<span class="num ${x < 0 ? 'neg' : ''}">${millones(x)}</span>` : '<span class="d">—</span>';
-  const fila = (lab, vals, cls = '') => `<tr class="${cls}"><th>${esc(lab)}</th>${meses.map((m) => `<td>${fmt(vals[m] || 0)}</td>`).join('')}<td class="tot">${fmt(meses.reduce((a, m) => a + (vals[m] || 0), 0))}</td></tr>`;
+  const fmt = (x) => Math.abs(x) >= 5e4 ? `<span class="num ${x < 0 ? 'neg' : ''}">${$$(x / 1e6, 1)} M</span>` : '<span class="d">—</span>';
+  const fila = (lab, vals, cls = '') => `<tr class="${cls}"><th>${esc(lab)}</th>${meses.map((m) => `<td>${fmt(vals[m] || 0)}</td>`).join('')}<td class="mt-tot">${fmt(meses.reduce((a, m) => a + (vals[m] || 0), 0))}</td></tr>`;
   const sumar = (labs) => Object.fromEntries(meses.map((m) => [m, labs.reduce((a, l) => a + ((v[l] || {})[m] || 0), 0)]));
   let body = ''; const secT = {};
   for (const [sec, cats] of INFORME) {
     const labs = ordenCats(sec, cats).map(([l]) => l).filter((l) => v[l]);
     secT[sec] = sumar(labs);
     if (sec === 'EGRESOS') { const fij = labs.filter((l) => FIJAS.includes(l)), rs = labs.filter((l) => !FIJAS.includes(l));
-      body += fila(sec, secT[sec], 'sec') + fij.map((l) => fila(l, v[l])).join('') + (rs.length ? fila('Resto de los egresos', sumar(rs), 'sub') + rs.map((l) => fila('· ' + l, v[l], 'ind')).join('') : ''); }
-    else body += fila(sec, secT[sec], 'sec') + labs.map((l) => fila(l, v[l])).join('');
-    if (sec === 'EGRESOS') body += fila('Resultado operativo', Object.fromEntries(meses.map((m) => [m, secT.INGRESOS[m] + secT.EGRESOS[m]])), 'res');
+      body += fila(sec, secT[sec], 'mt-sec') + fij.map((l) => fila(l, v[l])).join('') + (rs.length ? fila('Resto de los egresos', sumar(rs), 'mt-sub') + rs.map((l) => fila('· ' + l, v[l], 'mt-ind')).join('') : ''); }
+    else body += fila(sec, secT[sec], 'mt-sec') + labs.map((l) => fila(l, v[l])).join('');
+    if (sec === 'EGRESOS') body += fila('Resultado operativo', Object.fromEntries(meses.map((m) => [m, secT.INGRESOS[m] + secT.EGRESOS[m]])), 'mt-res');
   }
-  body += fila('Resultado neto', Object.fromEntries(meses.map((m) => [m, Object.values(secT).reduce((a, t) => a + t[m], 0)])), 'res fuerte');
-  if (v.__fuera) body += fila('Fuera del informe', v.__fuera, 'fuera');
-  const tabla = `<div class="mes-w"><table class="mes-t"><thead><tr><th></th>${meses.map((m) => `<th>${NM[Number(m.slice(5)) - 1]}${m.slice(0, 4) !== hasta.slice(0, 4) ? ' ' + m.slice(2, 4) : ''}</th>`).join('')}<th class="tot">Total año</th></tr></thead><tbody>${body}</tbody></table></div>
+  body += fila('Resultado neto', Object.fromEntries(meses.map((m) => [m, Object.values(secT).reduce((a, t) => a + t[m], 0)])), 'mt-res mt-fuerte');
+  if (v.__fuera) body += fila('Fuera del informe', v.__fuera, 'mt-fuera');
+  const tabla = `<div class="mes-w"><table class="mes-t"><thead><tr><th></th>${meses.map((m) => `<th>${NM[Number(m.slice(5)) - 1]}${m.slice(0, 4) !== hasta.slice(0, 4) ? ' ' + m.slice(2, 4) : ''}</th>`).join('')}<th class="mt-tot">Total año</th></tr></thead><tbody>${body}</tbody></table></div>
     <div class="f0">M = millones de pesos. El mes en curso va hasta hoy. Para ver el detalle de un mes usá "Elegir fechas".</div>`;
   $('hMovs').innerHTML = `<div class="picker">${chips}</div>` + (meses.length ? tabla : '<div class="vacio">No hay movimientos este año.</div>');
   const w = $('hMovs').querySelector('.mes-w'); if (w) w.scrollLeft = w.scrollWidth;
@@ -1067,6 +1055,19 @@ main>.vacio{column-span:all}
   .pr-t{font-size:12px}.pr-t th,.pr-t td{padding:6px 5px}
   .hoja .panel{max-height:92dvh}
 }
+.mes-w{overflow-x:auto;margin:8px 0;-webkit-overflow-scrolling:touch}
+table.mes-t{border-collapse:separate;border-spacing:0;font-size:12.5px;white-space:nowrap;width:max-content}
+table.mes-t tr{display:table-row}
+table.mes-t th,table.mes-t td{padding:6px 9px;text-align:right;border-bottom:1px solid var(--line);font-weight:400}
+table.mes-t tbody th{text-align:left;position:sticky;left:0;z-index:2;background:#0f1f2b;max-width:190px;overflow:hidden;text-overflow:ellipsis;box-shadow:6px 0 8px -6px rgba(0,0,0,.6)}
+table.mes-t thead th{color:var(--mut);font-weight:600;font-size:11px;letter-spacing:.05em}
+table.mes-t tr.mt-sec th,table.mes-t tr.mt-sec td{font-weight:700;padding-top:14px}
+table.mes-t tr.mt-res th,table.mes-t tr.mt-res td{font-weight:700;background:#142836}
+table.mes-t tr.mt-fuerte th,table.mes-t tr.mt-fuerte td{font-size:13.5px;border-top:2px solid var(--celeste)}
+table.mes-t tr.mt-sub th,table.mes-t tr.mt-sub td{font-weight:700}
+table.mes-t tr.mt-ind th{padding-left:20px;color:var(--mut)}
+table.mes-t tr.mt-fuera th,table.mes-t tr.mt-fuera td{opacity:.55}
+table.mes-t .mt-tot{font-weight:700;border-left:1px solid var(--line);background:#132532}
 </style>
 </body>
 </html>
