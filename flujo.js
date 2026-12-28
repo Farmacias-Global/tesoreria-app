@@ -456,6 +456,14 @@
   function seccion(id, lab, v, cuerpo, M, nota = '') {
     return `<details class="mn-g" data-g="${esc(id)}" ${abiertosMn.has(id) ? 'open' : ''}><summary><span>${lab}</span><b class="num ${v < 0 ? 'neg' : v > 0 ? 'pos' : ''}">${M(v)}</b></summary>${nota ? `<div class="mn-n">${nota}</div>` : ''}${cuerpo}</details>`;
   }
+  // 28/12 Carla: cheques emitidos = Mercadería (mercadería y droguerías) aparte + Resto (toda la estructura) abierto por tipo
+  const rubL = (it) => titulo(String(it.rubro || 'Otros').toLowerCase());
+  const esMerc = (it) => /^MERCADER/i.test(String(it.rubro || ''));
+  function chequesG(xs, id, M) {
+    const mer = xs.filter(esMerc), res = xs.filter((it) => !esMerc(it)), sm = (a) => a.reduce((t, x) => t + x.monto, 0);
+    return (mer.length ? `<div class="mn-sub2">${seccion(id + ':m', 'Mercadería', sm(mer), barras(agrupar(mer, rubL), id + 'm', M), M)}</div>` : '')
+      + (res.length ? `<div class="mn-sub2">${seccion(id + ':e', 'Resto (estructura)', sm(res), barras(agrupar(res, rubL), id + 'e', M), M)}</div>` : '');
+  }
   // bloque de financiación: por banco donde se vendió + por quién lo emitió
   function bloqueFinanc(its, M, id) {
     const fin = its.filter((it) => it.col === 'F'); if (!fin.length) return '';
@@ -507,7 +515,7 @@
     const rub = (it) => titulo(String(it.rubro || 'Otros').toLowerCase());
     const itG = obl.filter((it) => it.col === 'G'), itF = obl.filter((it) => it.col === 'F'), itFP = obl.filter((it) => it.col === 'L' || it.col === 'M');
     const resumenObl = [
-      { id: 'g', lab: 'Cheques emitidos', v: vNt, det: agrupar(itG, rub) },
+      { id: 'g', lab: 'Cheques emitidos', v: vNt, html: chequesG(itG, 'r:oblg', M) },
       { id: 'f', lab: 'Cheques de financiación', v: vFin, det: F.venta ? agrupar(itF, bancoLab).map((x) => ({ ...x, lab: 'Vendidos en ' + x.lab })) : agrupar(itF, rub) },
       { id: 'r', lab: 'Resto', v: vEstr, det: grupos },
       { id: 'p', lab: 'Facturado y Presupuestado', v: vFP, det: agrupar(itFP, (it) => (it.col === 'L' ? 'Mercadería facturada' : 'Mercadería presupuestada')) },
@@ -525,9 +533,9 @@
         ${info.length ? `<div class="mn-ap"><span>Facturado + Presupuestado (informativo)</span><span class="num">${M(info.reduce((t, x) => t + x.monto, 0))} M</span></div>` : ''}
       </div>`;
     html += seccion('r:ing', 'Ingresos', entradas, barras([{ lab: 'Ingresos estimados', v: ing, n: null }, { lab: 'Financiación (cheques descontados)', v: fnc, n: null }].filter((x) => x.v), 'r:ingb', M), M);
-    html += seccion('r:obl', 'Obligaciones por tipo', oblig, resumenObl.map((x) => `<div class="mn-sub2">${seccion('r:obl:' + x.id, x.lab, x.v, barras(x.det, 'r:obl' + x.id, M), M)}</div>`).join('') + (Math.abs(vFin + vNt + vEstr + vFP - oblig) > 1 ? `<div class="mn-n">Diferencia sin asignar: ${M(oblig - vFin - vNt - vEstr - vFP)} M</div>` : ''), M);
+    html += seccion('r:obl', 'Obligaciones por tipo', oblig, resumenObl.map((x) => `<div class="mn-sub2">${seccion('r:obl:' + x.id, x.lab, x.v, x.html || barras(x.det, 'r:obl' + x.id, M), M)}</div>`).join('') + (Math.abs(vFin + vNt + vEstr + vFP - oblig) > 1 ? `<div class="mn-n">Diferencia sin asignar: ${M(oblig - vFin - vNt - vEstr - vFP)} M</div>` : ''), M);
     html += bloqueFinanc(its, M, 'r:');
-    const nt = its.filter((it) => it.col === 'G'); if (nt.length) html += seccion('r:nte', 'Cheques emitidos (resto) por tipo', nt.reduce((t, x) => t + x.monto, 0), barras(agrupar(nt, (it) => titulo(String(it.rubro || 'Otros').toLowerCase())), 'r:nteb', M) + `<div class="mn-sub">Quién los emitió</div>` + barras(agrupar(nt, emisorLab), 'r:ntee', M), M);
+    const nt = its.filter((it) => it.col === 'G'); if (nt.length) html += seccion('r:nte', 'Cheques emitidos', nt.reduce((t, x) => t + x.monto, 0), chequesG(nt, 'r:nteb', M) + `<div class="mn-sub">Quién los emitió</div>` + barras(agrupar(nt, emisorLab), 'r:ntee', M), M);
     if (info.length) html += seccion('r:info', 'Facturado y Presupuestado (informativo, sin sumar)', sumIt(info), barras(agrupar(info, (it) => COLS[it.col].n.replace(' (informativa)', '')), 'r:infob', M), M);
     if (vista.per !== 'dia') html += seccion('r:dias', 'Día por día', fin - ini, rs.map((r) => `<div class="fl-d dd"><span>${nomDia(r.fecha)} ${dd(r.fecha)}</span><span class="num ${r.neto < 0 ? 'neg' : 'pos'}">${M(r.neto)}</span><span class="num b ${r.saldo < 0 ? 'neg' : 'pos'}">${M(r.saldo)}</span></div>`).join(''), M, 'Resultado del día y saldo al cierre.');
     return html;
