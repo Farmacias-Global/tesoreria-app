@@ -214,7 +214,8 @@
       if (!rr.error && rr.data && rr.data.length) {
         const tot = rr.data.reduce((t, x) => t + Number(x.total), 0);
         const hab = rr.data.filter((x) => { const w = new Date(x.fecha + 'T12:00:00').getDay(); return w > 0 && w < 6 && Number(x.total) > 50e6; }).length;
-        if (hab >= 10) ingReal = { prom: tot / hab, tot, hab, desde: d0, hasta: d1 };
+        const habD = rr.data.filter((x) => { const w = new Date(x.fecha + 'T12:00:00').getDay(); return w > 0 && w < 6 && Number(x.total) > 50e6; }).map((x) => ({ dm: Number(String(x.fecha).slice(8, 10)), v: Number(x.total) }));
+        if (hab >= 10) ingReal = { prom: tot / hab, tot, hab, desde: d0, hasta: d1, habD };
       }
     } catch (e) { /* si falla, quedan los del Cash */ }
     // cheques del Cash que ya se debitaron en el banco (los trae el robot): se dan por pagados
@@ -323,7 +324,15 @@
     const dia = {}; const D = (f) => (dia[f] = dia[f] || { fecha: f, ingresos: 0, financ: 0, drogs: 0, estimados: 0, J: 0, G: 0, F: 0, E: 0, L: 0, M: 0, T: 0 });
     // financiación: la del Cash + lo que cambia si se mueve un cheque de financiación (factor × monto, 2 hábiles después)
     const fac = Number(F.carga.factor || 0.88);
-    for (const d of F.dias) { const x = D(d.fecha); x.ingresos = F.ingReal && vista.ingReal !== false ? F.ingReal.prom : Number(d.ingresos); x.financ = Number(d.financ); x.drogs = Number(d.drogs); x.estimados = Number(d.estimados); }
+    // 28/12 Carla: el total del mes = promedio real por día hábil × hábiles del mes, repartido con el patrón real del mes
+    // (cada día hábil pesa como el día hábil real de los últimos 30 días con el número de día más cercano: así se ven los picos de Obras Sociales)
+    const peso = {};
+    if (F.ingReal && vista.ingReal !== false && F.ingReal.habD) {
+      const ref = F.ingReal.habD, pmes = {};
+      for (const d of F.dias) { const dm = Number(d.fecha.slice(8, 10)); const r = ref.reduce((b, x) => (Math.abs(x.dm - dm) < Math.abs(b.dm - dm) ? x : b), ref[0]); peso[d.fecha] = r.v; (pmes[d.fecha.slice(0, 7)] = pmes[d.fecha.slice(0, 7)] || []).push(d.fecha); }
+      for (const fs of Object.values(pmes)) { const sp = fs.reduce((t, f) => t + peso[f], 0) || 1; for (const f of fs) peso[f] = peso[f] / sp * F.ingReal.prom * fs.length; }
+    }
+    for (const d of F.dias) { const x = D(d.fecha); x.ingresos = peso[d.fecha] != null ? peso[d.fecha] : Number(d.ingresos); x.financ = Number(d.financ); x.drogs = Number(d.drogs); x.estimados = Number(d.estimados); }
     for (const it of F.items) {
       const orig = it.fecha < h ? h : it.fecha, nueva = fechaEf(it);
       D(nueva)[it.col] += it.monto;
@@ -543,7 +552,7 @@
         </div>
         ${info.length ? `<div class="mn-ap"><span>Facturado + Presupuestado (informativo)</span><span class="num">${M(info.reduce((t, x) => t + x.monto, 0))} M</span></div>` : ''}
       </div>`;
-    const notaIng = F.ingReal && vista.ingReal !== false ? `Ingresos estimados = lo real que entró en los bancos del ${dd(F.ingReal.desde)} al ${dd(F.ingReal.hasta)} (${M(F.ingReal.tot)} M en ${F.ingReal.hab} días hábiles = ${M(F.ingReal.prom)} M por día hábil) × ${rs.filter((r) => r.ing).length} días hábiles del período.` : 'Ingresos estimados = columna de ingresos del Cash.';
+    const notaIng = F.ingReal && vista.ingReal !== false ? `Ingresos estimados = lo real que entró en los bancos del ${dd(F.ingReal.desde)} al ${dd(F.ingReal.hasta)} (${M(F.ingReal.tot)} M en ${F.ingReal.hab} días hábiles = ${M(F.ingReal.prom)} M por día hábil) × ${rs.filter((r) => r.ing).length} días hábiles del período, repartido día por día con el patrón real del mes (picos de Obras Sociales incluidos).` : 'Ingresos estimados = columna de ingresos del Cash.';
     html += seccion('r:ing', 'Ingresos', entradas, `<div class="mn-n">${notaIng}</div>` + barras([{ lab: 'Ingresos estimados', v: ing, n: null }, { lab: 'Financiación (cheques descontados)', v: fnc, n: null }].filter((x) => x.v), 'r:ingb', M), M);
     html += seccion('r:obl', 'Obligaciones por tipo', oblig, resumenObl.map((x) => `<div class="mn-sub2">${seccion('r:obl:' + x.id, x.lab, x.v, x.html || barras(x.det, 'r:obl' + x.id, M), M)}</div>`).join('') + (Math.abs(vFin + vNt + vEstr + vFP - oblig) > 1 ? `<div class="mn-n">Diferencia sin asignar: ${M(oblig - vFin - vNt - vEstr - vFP)} M</div>` : ''), M);
     // 28/12 Carla: financiación y cheques emitidos ya están abiertos dentro de Obligaciones por tipo; no se repiten abajo
