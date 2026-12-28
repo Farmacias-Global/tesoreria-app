@@ -304,7 +304,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 <script>
 {
 // versión: si en el servidor hay una más nueva, la app se recarga sola (el celu a veces guarda la vieja)
-const VERSION = '2026-12-28-1515';
+const VERSION = '2026-12-28-1517';
 const revisarVersion = () => fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.ok ? r.text() : '').then((v) => { v = v.trim();
   if (/access_token|error_description/.test(location.hash)) return; // volviendo del mail de confirmación: no recargar (se perdería el ingreso)
   if (v && v !== VERSION && sessionStorage.getItem('recargado') !== v) { sessionStorage.setItem('recargado', v); location.replace(location.pathname + '?v=' + v + location.hash); } }).catch(() => {});
@@ -1069,7 +1069,7 @@ table.mes-t tr.mt-ind th{padding-left:20px;color:var(--mut)}
 table.mes-t tr.mt-fuera th,table.mes-t tr.mt-fuera td{opacity:.55}
 table.mes-t .mt-tot{font-weight:700;border-left:1px solid var(--line);background:#132532}
 .mn-sub2>.mn-g{margin:6px 0 6px 6px;border:0;border-left:2px solid var(--line);border-radius:0;padding:2px 0 2px 10px;background:transparent}
-.mn-sub2>.mn-g>summary{font-size:14px}
+.mn-sub2>.mn-g>summary{font-size:14px;padding:10px 4px}
 </style>
 </body>
 </html>
