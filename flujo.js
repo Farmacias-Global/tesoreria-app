@@ -209,7 +209,8 @@
     // 28/12 Carla: ingresos proyectados = lo REAL que entró en los bancos los últimos 30 días, por día hábil, llevado a los días hábiles que vienen
     let ingReal = null;
     try {
-      const hh = hoy(), d0 = sumar(hh, -30), d1 = sumar(hh, -1);
+      // 28/12 Carla: base = noviembre 2026 (diciembre es inusual), para enero y febrero y en adelante
+      const d0 = '2026-11-01', d1 = '2026-11-30';
       const rr = await sb.rpc('ingresos_dia', { p_desde: d0, p_hasta: d1 });
       if (!rr.error && rr.data && rr.data.length) {
         const tot = rr.data.reduce((t, x) => t + Number(x.total), 0);
@@ -386,7 +387,7 @@
     if (vista.tab === 'flujo') {
       html += `<div class="fl-ops">
         <span>Arranca con</span><button class="chip2" data-fl="arr:saldo" aria-pressed="${vista.arranque === 'saldo'}">Saldo bancos</button><button class="chip2" data-fl="arr:disp" aria-pressed="${vista.arranque === 'disp'}">Disponible (con acuerdos)</button>
-        ${F.ingReal ? `<label><input type="checkbox" data-flc="ingReal" ${vista.ingReal !== false ? 'checked' : ''}> ingresos según lo real (últimos 30 días)</label>` : ''}<label><input type="checkbox" data-flc="fact" ${vista.fact ? 'checked' : ''}> sumar Facturado</label><label><input type="checkbox" data-flc="pres" ${vista.pres ? 'checked' : ''}> sumar Presupuestado</label></div>
+        ${F.ingReal ? `<label><input type="checkbox" data-flc="ingReal" ${vista.ingReal !== false ? 'checked' : ''}> ingresos según lo real de noviembre</label>` : ''}<label><input type="checkbox" data-flc="fact" ${vista.fact ? 'checked' : ''}> sumar Facturado</label><label><input type="checkbox" data-flc="pres" ${vista.pres ? 'checked' : ''}> sumar Presupuestado</label></div>
         <div class="fl-kpis">
           <div><small>Hoy</small><b class="num ${c.ini < 0 ? 'neg' : ''}">${millones(c.ini)}</b></div>
           <div><small>Mínimo · ${dd(c.min.fecha)}</small><b class="num ${c.min.saldo < 0 ? 'neg' : ''}">${millones(c.min.saldo)}</b></div>
