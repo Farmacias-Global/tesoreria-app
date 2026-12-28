@@ -19,7 +19,8 @@
   let F = null; // datos cargados
   const abiertosMn = new Set(); // grupos desplegados (se mantienen al redibujar)
   let sim = {}; // clave -> fecha simulada (sin guardar)
-  let vista = { arranque: 'saldo', fact: false, pres: false, modo: 'semanas', tab: 'res', per: 'semana', ref: null, filtro: '', col: '', abiertos: new Set() };
+  // 28/12 Carla: Facturado y Presupuestado se suman por defecto (se pueden apagar en la pestaña Tabla)
+  let vista = { arranque: 'saldo', fact: true, pres: true, modo: 'semanas', tab: 'res', per: 'semana', ref: null, filtro: '', col: '', abiertos: new Set() };
 
   const hoy = () => isoDia(new Date());
   const sumar = (iso, d) => { const x = new Date(iso + 'T12:00:00'); x.setDate(x.getDate() + d); return isoDia(x); };
@@ -391,7 +392,7 @@
         const sem = {}; for (const r of c.filas) (sem[lunes(r.fecha)] = sem[lunes(r.fecha)] || []).push(r);
         html += Object.entries(sem).map(([l, rs]) => fila(`sem. ${dd(l)}`, rs, l, true) + (vista.abiertos.has(l) ? `<div class="fl-sub">${rs.map(linDia).join('')}</div>` : '')).join('');
       }
-      html += '</div><div class="nota">Igual que el Cash: Facturado y Presupuestado no descuentan salvo que los tildes. Los compromisos vencidos se cuentan hoy. Tocá un día para ver y mover sus pagos.</div>';
+      html += '</div><div class="nota">Facturado y Presupuestado se suman (destildalos arriba para verlo como el Cash). Los compromisos vencidos se cuentan hoy. Tocá un día para ver y mover sus pagos.</div>';
     } else if (vista.tab === 'res') html += resumen(c);
     else if (vista.tab === 'pan') html += panorama();
     else if (vista.tab === 'pvr') html += proyReal();
@@ -489,13 +490,20 @@
     const nom = vista.per === 'dia' ? `${['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'][new Date(d1 + 'T12:00:00').getDay()]} ${dd(d1)}`
       : vista.per === 'mes' ? `${titulo(MES[+d1.slice(5, 7) - 1])} ${d1.slice(0, 4)}` : `Semana del ${dd(d1)} al ${dd(d2)}`;
     const cierre = vista.per === 'dia' ? 'del día' : vista.per === 'mes' ? 'del mes' : 'de la semana';
-    const tipo = (it) => (it.col === 'E' ? titulo(it.rubro || 'Otros') : it.col === 'G' ? 'Cheques · ' + titulo(it.rubro || 'Otros') : COLS[it.col].n);
-    const grupos = agrupar(obl, tipo);
+    // 28/12 Carla: Obligaciones = Cheques de financiación + Cheques emitidos (resto) + Estructura (todo lo demás) + Facturado y Presupuestado (si se suman)
+    const tipo = (it) => (it.col === 'E' ? titulo(it.rubro || 'Otros') : COLS[it.col].n);
+    const estrIt = obl.filter((it) => !['F', 'G', 'L', 'M'].includes(it.col));
+    const grupos = agrupar(estrIt, tipo);
     const tA = rs.reduce((t, r) => t + (r.T || 0), 0);
     if (tA) grupos.push({ lab: 'Impuestos ARCA (elegidos)', v: tA, n: null, items: [] });
     if (drg) grupos.push({ lab: 'Droguerías', v: drg, n: null, items: [] });
     if (est) grupos.push({ lab: 'Egresos estimados', v: est, n: null, items: [] });
+    if (fnc < 0) grupos.push({ lab: 'Financiación neta', v: fnc, n: null, items: [] });
     grupos.sort((a, b) => a.v - b.v);
+    const sumIt = (xs) => xs.reduce((t, x) => t + x.monto, 0);
+    const vFin = sumIt(obl.filter((it) => it.col === 'F')), vNt = sumIt(obl.filter((it) => it.col === 'G')), vFP = sumIt(obl.filter((it) => it.col === 'L' || it.col === 'M'));
+    const vEstr = grupos.reduce((t, g) => t + g.v, 0);
+    const resumenObl = [{ lab: 'Cheques de financiación', v: vFin, n: null }, { lab: 'Cheques emitidos (resto)', v: vNt, n: null }, { lab: 'Estructura', v: vEstr, n: null }, { lab: 'Facturado y Presupuestado', v: vFP, n: null }].filter((x) => x.v);
     let html = `<div class="fl-ops"><button class="chip2" data-fl="per:dia" aria-pressed="${vista.per === 'dia'}">Día</button><button class="chip2" data-fl="per:semana" aria-pressed="${vista.per === 'semana'}">Semana</button><button class="chip2" data-fl="per:mes" aria-pressed="${vista.per === 'mes'}">Mes</button>
       <span class="per-nav"><button class="chip2" data-fl="pmov:-1" aria-label="Anterior">‹</button><b>${nom}</b><button class="chip2" data-fl="pmov:1" aria-label="Siguiente">›</button></span></div>
       <div class="mn-card">
@@ -509,10 +517,12 @@
         ${info.length ? `<div class="mn-ap"><span>Facturado + Presupuestado (informativo)</span><span class="num">${M(info.reduce((t, x) => t + x.monto, 0))} M</span></div>` : ''}
       </div>`;
     html += seccion('r:ing', 'Ingresos', entradas, barras([{ lab: 'Ingresos estimados', v: ing, n: null }, { lab: 'Financiación (cheques descontados)', v: fnc, n: null }].filter((x) => x.v), 'r:ingb', M), M);
-    html += seccion('r:obl', 'Obligaciones por tipo', oblig, barras(grupos, 'r:oblb', M), M);
+    html += seccion('r:obl', 'Obligaciones por tipo', oblig, barras(resumenObl, 'r:oblb', M) + (Math.abs(vFin + vNt + vEstr + vFP - oblig) > 1 ? `<div class="mn-n">Diferencia sin asignar: ${M(oblig - vFin - vNt - vEstr - vFP)} M</div>` : ''), M);
     html += bloqueFinanc(its, M, 'r:');
     const nt = its.filter((it) => it.col === 'G'); if (nt.length) html += seccion('r:nte', 'Cheques emitidos (resto) por emisor', nt.reduce((t, x) => t + x.monto, 0), barras(agrupar(nt, emisorLab), 'r:nteb', M), M);
-    if (info.length) html += seccion('r:info', 'Facturado y Presupuestado (informativo)', info.reduce((t, x) => t + x.monto, 0), barras(agrupar(info, (it) => COLS[it.col].n), 'r:infob', M), M);
+    if (grupos.length) html += seccion('r:estr', 'Estructura por tipo', vEstr, barras(grupos, 'r:estrb', M), M);
+    const fp = its.filter((it) => it.col === 'L' || it.col === 'M');
+    if (fp.length) html += seccion('r:info', `Facturado y Presupuestado${info.length ? ' (informativo, sin sumar)' : ''}`, sumIt(fp), barras(agrupar(fp, (it) => COLS[it.col].n.replace(' (informativa)', '')), 'r:infob', M), M);
     if (vista.per !== 'dia') html += seccion('r:dias', 'Día por día', fin - ini, rs.map((r) => `<div class="fl-d dd"><span>${nomDia(r.fecha)} ${dd(r.fecha)}</span><span class="num ${r.neto < 0 ? 'neg' : 'pos'}">${M(r.neto)}</span><span class="num b ${r.saldo < 0 ? 'neg' : 'pos'}">${M(r.saldo)}</span></div>`).join(''), M, 'Resultado del día y saldo al cierre.');
     return html;
   }
