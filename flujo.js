@@ -527,7 +527,7 @@
     html += seccion('r:ing', 'Ingresos', entradas, barras([{ lab: 'Ingresos estimados', v: ing, n: null }, { lab: 'Financiación (cheques descontados)', v: fnc, n: null }].filter((x) => x.v), 'r:ingb', M), M);
     html += seccion('r:obl', 'Obligaciones por tipo', oblig, resumenObl.map((x) => `<div class="mn-sub2">${seccion('r:obl:' + x.id, x.lab, x.v, barras(x.det, 'r:obl' + x.id, M), M)}</div>`).join('') + (Math.abs(vFin + vNt + vEstr + vFP - oblig) > 1 ? `<div class="mn-n">Diferencia sin asignar: ${M(oblig - vFin - vNt - vEstr - vFP)} M</div>` : ''), M);
     html += bloqueFinanc(its, M, 'r:');
-    const nt = its.filter((it) => it.col === 'G'); if (nt.length) html += seccion('r:nte', 'Cheques emitidos (resto) por emisor', nt.reduce((t, x) => t + x.monto, 0), barras(agrupar(nt, emisorLab), 'r:nteb', M), M);
+    const nt = its.filter((it) => it.col === 'G'); if (nt.length) html += seccion('r:nte', 'Cheques emitidos (resto) por tipo', nt.reduce((t, x) => t + x.monto, 0), barras(agrupar(nt, (it) => titulo(String(it.rubro || 'Otros').toLowerCase())), 'r:nteb', M) + `<div class="mn-sub">Quién los emitió</div>` + barras(agrupar(nt, emisorLab), 'r:ntee', M), M);
     if (info.length) html += seccion('r:info', 'Facturado y Presupuestado (informativo, sin sumar)', sumIt(info), barras(agrupar(info, (it) => COLS[it.col].n.replace(' (informativa)', '')), 'r:infob', M), M);
     if (vista.per !== 'dia') html += seccion('r:dias', 'Día por día', fin - ini, rs.map((r) => `<div class="fl-d dd"><span>${nomDia(r.fecha)} ${dd(r.fecha)}</span><span class="num ${r.neto < 0 ? 'neg' : 'pos'}">${M(r.neto)}</span><span class="num b ${r.saldo < 0 ? 'neg' : 'pos'}">${M(r.saldo)}</span></div>`).join(''), M, 'Resultado del día y saldo al cierre.');
     return html;
