@@ -149,7 +149,15 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
     <label for="clave">Clave</label><input id="clave" type="password" autocomplete="current-password" required minlength="8">
     <button class="btn" type="submit" id="bIngresar">Ingresar</button>
   </form>
+  <button class="alt" id="bOlvide">Olvidé mi clave</button>
   <div class="msg" id="msg"></div>
+</section>
+<section class="login" id="nuevaClave" hidden>
+  <h1>Clave nueva</h1><p>Elegí una clave de al menos 10 caracteres.</p>
+  <form id="fNueva"><label for="n1">Clave nueva</label><input id="n1" type="password" autocomplete="new-password" minlength="10" required>
+    <label for="n2">Repetila</label><input id="n2" type="password" autocomplete="new-password" minlength="10" required>
+    <button class="btn" type="submit">Guardar clave</button></form>
+  <div class="msg" id="nMsg"></div>
 </section>
 <!-- 30/12 Carla: código del celular además de la clave -->
 <section class="login" id="codigo" hidden style="position:fixed;inset:0;max-width:none;overflow:auto;background:var(--bg);z-index:60"><div style="max-width:380px">
@@ -314,7 +322,7 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 30px);max-width:720px;
 <script>
 {
 // versión: si en el servidor hay una más nueva, la app se recarga sola (el celu a veces guarda la vieja)
-const VERSION = '2026-12-30-1030';
+const VERSION = '2026-12-30-1045';
 const revisarVersion = () => fetch('version.txt?t=' + Date.now(), { cache: 'no-store' }).then((r) => r.ok ? r.text() : '').then((v) => { v = v.trim();
   if (/access_token|error_description/.test(location.hash)) return; // volviendo del mail de confirmación: no recargar (se perdería el ingreso)
   if (v && v !== VERSION && sessionStorage.getItem('recargado') !== v) { sessionStorage.setItem('recargado', v); location.replace(location.pathname + '?v=' + v + location.hash); } }).catch(() => {});
@@ -324,6 +332,7 @@ setInterval(revisarVersion, 5 * 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) revisarVersion(); });
 const URL_SB = 'https://sdytnmpzinbpfekfwckf.supabase.co';
 const KEY_SB = 'sb_publishable_U4uTnuTkFzsq6MbeNRa0TA_YWh_5dhH'; // clave pública: los permisos los controla la base (solo usuarios habilitados)
+const HASH0 = location.hash; // 30/12: el link de "olvidé mi clave" vuelve con type=recovery (se lee antes de que Supabase limpie la dirección)
 const sb = supabase.createClient(URL_SB, KEY_SB);
 const ORDEN = ['BPN', 'Credicoop', 'Nacion', 'Galicia', 'Santander', 'Macro', 'Hipotecario', 'Chubut', 'BBVA', 'Comafi'];
 const esManual = (b) => datos.some((c) => c.banco === b && c.manual); // 21/12: bancos sin robot
@@ -954,7 +963,7 @@ function pantallaCodigo(tit, txt, alta, saltear) {
   $('cMsg').textContent = ''; $('cNum').value = ''; $('codigo').hidden = false; $('cNum').focus();
   return new Promise((ok) => { resolverPuerta = (v) => { $('codigo').hidden = true; $('cQR').removeAttribute('src'); $('cSec').textContent = ''; $('cLink').removeAttribute('href'); resolverPuerta = null; ok(v); }; });
 }
-async function puertaYa() {
+async function puertaYa(soloActivo) {
   const { data: f, error } = await sb.auth.mfa.listFactors(); // consulta al servidor: sirve aunque se haya activado en otro equipo
   if (error) return true; // sin conexión: sigue, y la base igual no entrega datos si falta el código
   const activo = (f.all || []).find((x) => x.factor_type === 'totp' && x.status === 'verified');
@@ -964,6 +973,7 @@ async function puertaYa() {
     factorId = activo.id; altaMFA = false;
     return pantallaCodigo('Código', 'Abrí la app de códigos en tu celular y escribí el número de Tesorería.', false, false);
   }
+  if (soloActivo) return true;
   const { data: adm } = await sb.rpc('es_admin_claves');
   if (!adm) return true;
   const puede = isoDia(new Date()) < OBLIGATORIO;
@@ -976,7 +986,7 @@ async function puertaYa() {
   $('cQR').src = n.totp.qr_code; $('cSec').textContent = n.totp.secret; $('cLink').href = n.totp.uri;
   return pantallaCodigo('Activá el código', 'Instalá Google Authenticator o Microsoft Authenticator en el celular, escaneá este cuadro y escribí el número que aparece.' + (puede ? ` Es obligatorio desde el ${OBLIGATORIO.split('-').reverse().join('/')}.` : ''), true, puede);
 }
-function puerta() { if (!puertaEn) puertaEn = puertaYa().finally(() => { puertaEn = null; }); return puertaEn; }
+function puerta(soloActivo) { if (!puertaEn) puertaEn = puertaYa(soloActivo).finally(() => { puertaEn = null; }); return puertaEn; }
 $('fCodigo').addEventListener('submit', async (e) => {
   e.preventDefault(); $('cMsg').textContent = 'Verificando…';
   const { error } = await sb.auth.mfa.challengeAndVerify({ factorId, code: $('cNum').value.replace(/\D/g, '') });
@@ -990,6 +1000,29 @@ async function entrar() { // después de la clave (o al abrir con la sesión gua
   if (!(await puerta())) { mostrar(false); return; }
   mostrar(true); cargar(); vigilar();
 }
+// Olvidé mi clave (30/12 Carla): mail con un link; al volver se pide el código (si lo tiene activado) y la clave nueva
+$('bOlvide').onclick = async () => {
+  const email = $('email').value.trim();
+  if (!/^\S+@\S+\.\S+$/.test(email)) { $('msg').textContent = 'Escribí arriba tu mail y tocá de nuevo.'; $('email').focus(); return; }
+  $('bOlvide').disabled = true; $('msg').textContent = 'Enviando…';
+  const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + location.pathname });
+  $('bOlvide').disabled = false;
+  $('msg').textContent = !error ? 'Si el mail está habilitado, te llega un link para cambiar la clave. Mirá también en correo no deseado.'
+    : error.status === 429 || /rate|seconds/i.test(error.message) ? 'Ya se pidieron varios mails. Esperá una hora y probá de nuevo.' : 'No se pudo enviar el mail: ' + error.message;
+};
+async function recuperar() {
+  if (!(await puerta(true))) { mostrar(false); return; }
+  mostrar(false); $('login').hidden = true; $('nuevaClave').hidden = false; $('n1').focus();
+}
+$('fNueva').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if ($('n1').value !== $('n2').value) { $('nMsg').textContent = 'Las dos claves no son iguales.'; return; }
+  $('nMsg').textContent = 'Guardando…';
+  const { error } = await sb.auth.updateUser({ password: $('n1').value });
+  if (error) { $('nMsg').textContent = /different|same/i.test(error.message) ? 'Tiene que ser distinta de la anterior.' : 'No se pudo guardar: ' + error.message; return; }
+  await sb.auth.signOut({ scope: 'others' }).catch(() => {}); // cierra lo que haya quedado abierto en otros equipos
+  $('n1').value = $('n2').value = ''; $('nuevaClave').hidden = true; aviso('Clave cambiada.', true); marcado = 0; marcarUso(); entrar();
+});
 // Cierre por inactividad: 8 horas sin tocar la app en este equipo. La base además cierra las sesiones quietas (tarea sesiones_quietas).
 const INACTIVO = 8 * 3600e3;
 const ultUso = () => { try { return Number(localStorage.getItem('ultUso')) || 0; } catch (e) { return 0; } };
@@ -1028,7 +1061,10 @@ window.TES = { cargar: () => cargar(), leidoHoy: () => datos.some((c) => c.banco
 { const s = document.createElement('script'); s.src = 'ia.js?v=' + VERSION; document.body.appendChild(s); }
 { const s = document.createElement('script'); s.src = 'manuales.js?v=' + VERSION; document.body.appendChild(s); }
 { const s = document.createElement('script'); s.src = 'transf.js?v=' + VERSION; s.onload = () => { if (!$('cab').hidden && vistaAct === 'transf') TES.pintarTransf(); }; document.body.appendChild(s); }
-vencida().then((v) => (v ? null : sesionValida())).then((ses) => { if (!ses) { mostrar(false); return; } marcarUso(); return entrar(); }).catch(() => mostrar(false));
+const RECUP = /type=recovery/.test(HASH0);
+(RECUP ? Promise.resolve(false) : vencida()).then((v) => (v ? null : sesionValida())).then((ses) => {
+  if (!ses) { mostrar(false); if (/error_code=|error=/.test(HASH0)) $('msg').textContent = 'El link venció o ya se usó. Tocá "Olvidé mi clave" para pedir otro.'; return; }
+  marcado = 0; marcarUso(); return RECUP ? recuperar() : entrar(); }).catch(() => mostrar(false));
 document.addEventListener('visibilitychange', async () => { if (!document.hidden && !$('cab').hidden && !(await vencida())) cargar(); });
 }
 </script>
